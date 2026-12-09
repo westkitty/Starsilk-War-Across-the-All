@@ -20,3 +20,12 @@ An additive engineering, visual, and canonical log for the production of **Stars
   3. Mountain terrain ridges use smooth periodic trig waves — add sharper fBM domain-warped crags/ridges for geological monumentality.
   4. Frame `04-capital-fracture` and `03-vortenbray-closeup` free-camera viewpoints so origami vacuum blossoms and Vortenbray's core eye glow cleanly without bloom blowout or lens clipping.
   5. Mobile narrow viewport (`390×844`) had minor topbar wrap overlap; adjusted `.hud-objective` placement (`top: 112px`) and targeted `124px` clearance.
+
+## Milestones 2 & 3 — Sector Te Visual Refinement, Shared Fleet AI Hardening & Pages Fix (2026-12-09)
+- **Sector Te Artistic Visual Refinement Pass (Pre-M4 Gate)**:
+  - Upgraded `sectorTeTerrainHeight` to a 5-octave domain-warped ridged multifractal with an open central glacial canyon extending cleanly down beneath the Southern Observatory cliff (`OBSERVATORY_SITE`), revealing a grounded valley metropolis, twin spaceport evacuation cradles, and snow-dusted craggy horizon peaks. Added altitude/radius guards so high-altitude vessels and falling chunks skip terrain queries (`tests/destructionAndEnvironment.test.ts` dropped from >5s timeout to 2.4s).
+  - Eliminated foreground grid textures (`LinearFilter` + smooth rock roughness map), removed stray protruding under-deck ribs on the Observatory, pushed the orbital companion crescent high above storm clouds, added camera-altitude cloud plane fade, replaced cylindrical seams with seamless hyperbolic mist walls, rebuilt dual-tier 18-petal cobalt/frost-white origami vacuum blossoms + `lensingPass` subtle refraction, upgraded 6-section naval cruisers + dark gunmetal debris hulls + wispy bow-shock/smoke/spark re-entry trails, and restrained Vortenbray core emissives (`0.45`/`0.95`) so sculptural filaments read without whiteout.
+- **M2 Autonomy & UI Hardening**:
+  - Added vacuum-blossom telegraph evasion steering (strictly preserving player `hold` orders), split Drakken raiding vs Vortenbray screening, escort counter-interception, `RenderGovernor` rolling `p50/p95` tracking, non-overlapping `.hud-top-stack` layout (`topbarBottom=120 <= objectiveTop=126` on `390×844` mobile), capital subsystem strip, and controls help popover (`?`).
+- **GitHub Pages CI Fix**: Quoted workflow `name:` colon in `.github/workflows/deploy-pages.yml` (`YAML OK`) resolving 0s Actions parse failures.
+

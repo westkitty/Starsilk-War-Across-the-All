@@ -42,12 +42,43 @@ export class DraxisEffectController {
     const primary = new THREE.Color(profile.primaryColor);
     const secondary = new THREE.Color(profile.secondaryColor);
 
-    const ringGeo = new THREE.RingGeometry(0.45, 0.72, 28);
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: primary,
+    const ringGeo = new THREE.PlaneGeometry(2.2, 2.2);
+    const ringMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: primary.clone() },
+        uSecondary: { value: secondary.clone() },
+        uTime: { value: 0 },
+        uOpacity: { value: 0.24 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv * 2.0 - 1.0;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColor;
+        uniform vec3 uSecondary;
+        uniform float uTime;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        void main() {
+          float r = length(vUv);
+          if (r > 1.0) discard;
+          float ang = atan(vUv.y, vUv.x);
+          float band = exp(-pow((r - 0.56) / 0.22, 2.0));
+          float spiral = 0.55 + 0.45 * sin(ang * 4.0 - r * 9.0 + uTime * 2.6);
+          float innerFade = smoothstep(0.14, 0.34, r);
+          float outerFade = 1.0 - smoothstep(0.68, 1.0, r);
+          float alpha = band * spiral * innerFade * outerFade * uOpacity;
+          if (alpha < 0.004) discard;
+          vec3 col = mix(uColor, uSecondary, 0.28 + 0.32 * sin(ang * 2.0 + uTime * 1.3));
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.55,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -122,9 +153,11 @@ export class DraxisEffectController {
     this.creatureLocalGroup.scale.setScalar(policyScale);
 
     if (this.pulseRing) {
-      const pulse = 1 + Math.sin(time * (isActive ? 5.5 : 2.0)) * 0.22;
-      this.pulseRing.scale.setScalar(pulse * this.reach);
-      (this.pulseRing.material as THREE.MeshBasicMaterial).opacity = Math.min(0.85, 0.15 + effectivePower * 0.65);
+      const pulse = 1 + Math.sin(time * (isActive ? 4.2 : 1.8)) * 0.14;
+      this.pulseRing.scale.setScalar(pulse * this.reach * 1.15);
+      const rMat = this.pulseRing.material as THREE.ShaderMaterial;
+      rMat.uniforms.uTime.value = time;
+      rMat.uniforms.uOpacity.value = Math.min(0.34, 0.08 + effectivePower * 0.24);
     }
 
     if (this.socketBeam) {

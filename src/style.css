@@ -1,6 +1,6 @@
 :root {
-  --bg-glass: rgba(11, 18, 29, 0.78);
-  --bg-glass-strong: rgba(8, 14, 24, 0.92);
+  --bg-glass: rgba(9, 15, 25, 0.78);
+  --bg-glass-strong: rgba(7, 13, 22, 0.92);
   --border-subtle: rgba(105, 210, 255, 0.25);
   --border-active: rgba(105, 210, 255, 0.72);
   --text-main: #e6f0fa;
@@ -68,18 +68,25 @@ canvas {
   display: block;
 }
 
-.hud-topbar {
-  pointer-events: auto;
+.hud-top-stack {
   position: absolute;
   top: 10px;
   left: 10px;
   right: 10px;
   display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.hud-topbar {
+  pointer-events: none;
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  pointer-events: none;
 }
 
 .hud-strip {
@@ -135,7 +142,8 @@ select.hud-select {
 button.hud-btn:hover,
 button.hud-btn:focus-visible,
 select.hud-select:focus-visible {
-  outline: none;
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 1px;
   border-color: var(--border-active);
   background: rgba(30, 52, 82, 0.92);
 }
@@ -148,10 +156,8 @@ button.hud-btn.active {
 
 .hud-objective {
   pointer-events: auto;
-  position: absolute;
-  top: 56px;
-  right: 10px;
-  width: 270px;
+  align-self: flex-end;
+  width: 280px;
   padding: 8px 10px;
   background: var(--bg-glass);
   border: 1px solid var(--border-subtle);
@@ -159,11 +165,16 @@ button.hud-btn.active {
   backdrop-filter: blur(8px);
 }
 
+.obj-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
 .obj-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 4px;
   font-size: 11px;
 }
 
@@ -176,7 +187,71 @@ button.hud-btn.active {
 .obj-note {
   color: var(--text-dim);
   font-size: 10.5px;
-  margin-top: 4px;
+  margin-top: 5px;
+}
+
+.cap-strip {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 10px;
+}
+
+.cap-strip-title {
+  display: flex;
+  justify-content: space-between;
+  color: var(--accent-amber);
+  font-weight: 600;
+  margin-bottom: 3px;
+}
+
+.cap-subs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.cap-sub-tag {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(91, 232, 166, 0.14);
+  border: 1px solid rgba(91, 232, 166, 0.35);
+  color: var(--accent-ok);
+  font-size: 9.5px;
+}
+
+.cap-sub-tag.dead {
+  background: rgba(255, 107, 87, 0.18);
+  border-color: rgba(255, 107, 87, 0.5);
+  color: var(--accent-danger);
+}
+
+.hud-help-popover {
+  pointer-events: auto;
+  align-self: flex-end;
+  width: min(320px, 100%);
+  padding: 10px 12px;
+  background: var(--bg-glass-strong);
+  border: 1px solid var(--border-active);
+  border-radius: 6px;
+  display: none;
+  font-size: 11px;
+}
+
+.hud-help-popover.open {
+  display: block;
+}
+
+.help-list {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 10px;
+  margin-top: 6px;
+}
+
+.help-key {
+  color: var(--accent-cyan);
+  font-weight: 600;
 }
 
 .hud-commandbar {
@@ -215,7 +290,7 @@ button.hud-btn.active {
   position: absolute;
   bottom: 10px;
   right: 10px;
-  width: 290px;
+  width: 300px;
   padding: 10px;
   background: var(--bg-glass-strong);
   border: 1px solid var(--border-active);
@@ -300,16 +375,36 @@ button.hud-btn.active {
   margin-bottom: 12px;
 }
 
-@media (max-width: 640px) {
-  .hud-objective {
-    top: 112px;
-    bottom: auto;
-    right: 8px;
+@media (max-width: 720px) {
+  .hud-top-stack {
+    top: 8px;
     left: 8px;
+    right: 8px;
+    gap: 6px;
+  }
+  .hud-strip {
+    padding: 4px 6px;
+    gap: 4px;
+  }
+  button.hud-btn,
+  select.hud-select {
+    padding: 3px 6px;
+    font-size: 10px;
+  }
+  .hud-objective {
+    align-self: stretch;
     width: auto;
     padding: 6px 8px;
   }
+  .obj-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 3px 10px;
+  }
   .obj-note {
+    display: none;
+  }
+  .theater-pill {
     display: none;
   }
   .hud-commandbar {
@@ -317,8 +412,5 @@ button.hud-btn.active {
     left: 8px;
     right: 8px;
     padding: 6px 8px;
-  }
-  .theater-pill {
-    display: none;
   }
 }

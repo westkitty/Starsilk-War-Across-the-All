@@ -82,3 +82,71 @@ export const FRAME_BUDGETS = {
 } as const;
 
 export type QualityPresetId = keyof typeof FRAME_BUDGETS;
+
+export class RenderGovernor {
+  private readonly samples = new Float32Array(120);
+  private sampleCount = 0;
+  private sampleCursor = 0;
+  private cooldownFrames = 0;
+
+  public preset: QualityPresetId;
+  public adaptiveEnabled = false;
+
+  constructor(initialPreset: QualityPresetId = 'balanced', adaptiveEnabled = false) {
+    this.preset = initialPreset;
+    this.adaptiveEnabled = adaptiveEnabled;
+  }
+
+  public setPreset(preset: QualityPresetId): void {
+    this.preset = preset;
+    this.cooldownFrames = 45;
+  }
+
+  public recordFrameMs(dtMs: number): QualityPresetId | null {
+    const clamped = Math.min(250, Math.max(0.5, dtMs));
+    this.samples[this.sampleCursor] = clamped;
+    this.sampleCursor = (this.sampleCursor + 1) % this.samples.length;
+    if (this.sampleCount < this.samples.length) this.sampleCount++;
+
+    if (!this.adaptiveEnabled) return null;
+    if (this.cooldownFrames > 0) {
+      this.cooldownFrames--;
+      return null;
+    }
+    if (this.sampleCount < 45) return null;
+
+    const { p95Ms } = this.getPercentiles();
+    if (p95Ms > 42 && this.preset === 'high') {
+      this.preset = 'balanced';
+      this.cooldownFrames = 90;
+      return this.preset;
+    }
+    if (p95Ms > 52 && this.preset === 'balanced') {
+      this.preset = 'low';
+      this.cooldownFrames = 90;
+      return this.preset;
+    }
+    if (p95Ms < 18 && this.preset === 'low') {
+      this.preset = 'balanced';
+      this.cooldownFrames = 120;
+      return this.preset;
+    }
+    if (p95Ms < 12 && this.preset === 'balanced') {
+      this.preset = 'high';
+      this.cooldownFrames = 120;
+      return this.preset;
+    }
+    return null;
+  }
+
+  public getPercentiles(): { p50Ms: number; p95Ms: number } {
+    if (this.sampleCount === 0) return { p50Ms: 16.67, p95Ms: 16.67 };
+    const arr = Array.from(this.samples.subarray(0, this.sampleCount)).sort((a, b) => a - b);
+    const p50Idx = Math.min(arr.length - 1, Math.floor(arr.length * 0.5));
+    const p95Idx = Math.min(arr.length - 1, Math.floor(arr.length * 0.95));
+    return {
+      p50Ms: Number(arr[p50Idx].toFixed(2)),
+      p95Ms: Number(arr[p95Idx].toFixed(2)),
+    };
+  }
+}

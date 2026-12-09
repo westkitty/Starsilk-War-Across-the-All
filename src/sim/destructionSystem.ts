@@ -266,7 +266,7 @@ export function stepDestructionAndDebris(
       c.rotation.z += c.angularVelocity.z * dt;
 
       // Ground impact check against shared Sector Te terrain elevation
-      if (state.theater === 'sector-te') {
+      if (state.theater === 'sector-te' && c.position.y < 1260) {
         const groundY = sectorTeTerrainHeight(c.position.x, c.position.z);
         if (c.position.y <= groundY + 7) {
           c.position.y = groundY + 4;

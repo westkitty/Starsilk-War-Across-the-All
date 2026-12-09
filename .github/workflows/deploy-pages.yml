@@ -1,4 +1,4 @@
-name: Deploy Starsilk: War Across the All to GitHub Pages
+name: "Deploy Starsilk: War Across the All to GitHub Pages"
 
 on:
   push:

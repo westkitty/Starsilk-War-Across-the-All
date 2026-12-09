@@ -454,6 +454,30 @@ export function stepFleetSimulation(
       }
     }
 
+    // Urgent vacuum-blossom telegraph evasion steering (unless vessel is explicitly holding position)
+    let evadeX = 0;
+    let evadeY = 0;
+    let evadeZ = 0;
+    if (v.faction !== 'drakken' && v.vesselClass !== 'defense_platform' && v.order !== 'hold') {
+      for (let bIdx = 0; bIdx < state.blossoms.length; bIdx++) {
+        const b = state.blossoms[bIdx];
+        if (b.phase !== 'telegraph' && b.phase !== 'inversion') continue;
+        const dx = v.position.x - b.position.x;
+        const dy = v.position.y - b.position.y;
+        const dz = v.position.z - b.position.z;
+        const dSq = dx * dx + dy * dy + dz * dz;
+        const warnR = b.maxRadius * 1.45;
+        if (dSq > 1e-4 && dSq < warnR * warnR) {
+          const d = Math.sqrt(dSq);
+          const urgency = (warnR - d) / warnR;
+          const strength = (b.phase === 'inversion' ? 165 : 115) * urgency;
+          evadeX += (dx / d) * strength;
+          evadeY += (dy / d) * strength;
+          evadeZ += (dz / d) * strength;
+        }
+      }
+    }
+
     // Avoid large falling capital-ship debris chunks
     for (let cIdx = 0; cIdx < state.chunks.length; cIdx++) {
       const ch = state.chunks[cIdx];
@@ -479,15 +503,30 @@ export function stepFleetSimulation(
     const grpCount = groupCounts.get(v.groupId) ?? 1;
 
     if (v.faction === 'drakken') {
-      // Drakken weather-relays patrol orbital/stratospheric rings around Vortenbray & dive toward threats
-      const orbAng = state.simTime * 0.22 + v.formationSlot * 0.45;
-      const orbR = 460 + (v.formationSlot % 4) * 230;
-      const baseAnchor = {
-        x: state.vortenbray.position.x + Math.cos(orbAng) * orbR,
-        y: clamp(state.vortenbray.position.y + Math.sin(orbAng * 1.4) * 220, 920, 2150),
-        z: state.vortenbray.position.z + Math.sin(orbAng) * orbR,
-      };
-      goal = bestTarget && dist3(v.position, bestTarget.position) < 900 ? bestTarget.position : baseAnchor;
+      // Coordinated Drakken tactical split: half raid elevated evacuation lanes, half screen Vortenbray
+      const isRaider = v.formationSlot % 2 === 0;
+      if (isRaider && escortTargets.length > 0) {
+        const prey = escortTargets[Math.floor(v.formationSlot / 2) % escortTargets.length];
+        const raidAng = state.simTime * 0.32 + v.formationSlot * 0.7;
+        const raidOffset = {
+          x: Math.cos(raidAng) * 280,
+          y: Math.sin(raidAng * 1.2) * 90,
+          z: Math.sin(raidAng) * 280,
+        };
+        goal =
+          bestTarget && dist3(v.position, bestTarget.position) < 820
+            ? bestTarget.position
+            : add3(prey.position, raidOffset);
+      } else {
+        const orbAng = state.simTime * 0.22 + v.formationSlot * 0.45;
+        const orbR = 460 + (v.formationSlot % 4) * 230;
+        const baseAnchor = {
+          x: state.vortenbray.position.x + Math.cos(orbAng) * orbR,
+          y: clamp(state.vortenbray.position.y + Math.sin(orbAng * 1.4) * 220, 920, 2150),
+          z: state.vortenbray.position.z + Math.sin(orbAng) * orbR,
+        };
+        goal = bestTarget && dist3(v.position, bestTarget.position) < 900 ? bestTarget.position : baseAnchor;
+      }
     } else if (v.order === 'hold') {
       goal = v.position;
     } else if (v.order === 'retreat') {
@@ -501,7 +540,27 @@ export function stepFleetSimulation(
             : undefined;
       const anchor = targetUnit && targetUnit.alive && !targetUnit.evacuated ? targetUnit.position : v.orderTarget;
       const offset = computeFormationOffset('escort', v.formationSlot, Math.min(grpCount, 12), v.heading, 78);
-      goal = add3(anchor, offset);
+      const escortPos = add3(anchor, offset);
+
+      // Counter-screen hostile Drakken threatening within 760m of the escorted transport
+      let threatIntercept: VesselState | null = null;
+      let threatDistSq = 760 * 760;
+      for (let h = 0; h < drakkenIndices.length; h++) {
+        const drk = state.vessels[drakkenIndices[h]];
+        if (!drk.alive) continue;
+        const dx = drk.position.x - anchor.x;
+        const dy = drk.position.y - anchor.y;
+        const dz = drk.position.z - anchor.z;
+        const dSq = dx * dx + dy * dy + dz * dz;
+        if (dSq < threatDistSq) {
+          threatDistSq = dSq;
+          threatIntercept = drk;
+        }
+      }
+      goal =
+        threatIntercept && dist3(v.position, anchor) < 680
+          ? threatIntercept.position
+          : escortPos;
     } else if (v.order === 'attack') {
       const targetUnit = v.orderTargetId !== null ? byId.get(v.orderTargetId) : bestTarget;
       const anchor = targetUnit && targetUnit.alive ? targetUnit.position : v.orderTarget;
@@ -551,10 +610,10 @@ export function stepFleetSimulation(
         desiredVel = scale3(dir, v.maxSpeed * speedMul * approachFactor);
       }
 
-      // Add boid separation & atmospheric wind perturbation (clamped so ships fight the wind realistically)
-      const steerX = clamp(desiredVel.x - v.velocity.x + sepX + atmo.wind.x * 0.42, -v.maxAccel, v.maxAccel);
-      const steerY = clamp(desiredVel.y - v.velocity.y + sepY + atmo.wind.y * 0.42, -v.maxAccel, v.maxAccel);
-      const steerZ = clamp(desiredVel.z - v.velocity.z + sepZ + atmo.wind.z * 0.42, -v.maxAccel, v.maxAccel);
+      // Add boid separation, vacuum-blossom evasion, & atmospheric wind perturbation
+      const steerX = clamp(desiredVel.x - v.velocity.x + sepX + evadeX + atmo.wind.x * 0.42, -v.maxAccel, v.maxAccel);
+      const steerY = clamp(desiredVel.y - v.velocity.y + sepY + evadeY + atmo.wind.y * 0.42, -v.maxAccel, v.maxAccel);
+      const steerZ = clamp(desiredVel.z - v.velocity.z + sepZ + evadeZ + atmo.wind.z * 0.42, -v.maxAccel, v.maxAccel);
 
       v.velocity.x += steerX * dt;
       v.velocity.y += steerY * dt;
@@ -570,11 +629,13 @@ export function stepFleetSimulation(
       v.position.y += v.velocity.y * dt;
       v.position.z += v.velocity.z * dt;
 
-      // Terrain clearance safety floor
-      const floorY = sectorTeTerrainHeight(v.position.x, v.position.z) + 55;
-      if (v.position.y < floorY) {
-        v.position.y = floorY;
-        if (v.velocity.y < 0) v.velocity.y = Math.abs(v.velocity.y) * 0.35 + 12;
+      // Terrain clearance safety floor (only query heightfield below max alpine elevation + clearance)
+      if (v.position.y < 1310) {
+        const floorY = sectorTeTerrainHeight(v.position.x, v.position.z) + 55;
+        if (v.position.y < floorY) {
+          v.position.y = floorY;
+          if (v.velocity.y < 0) v.velocity.y = Math.abs(v.velocity.y) * 0.35 + 12;
+        }
       }
 
       if (curSpeed > 4) {

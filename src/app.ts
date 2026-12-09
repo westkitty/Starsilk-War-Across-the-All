@@ -3,6 +3,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import type { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
 import { SimulationEngine, FIXED_DT } from './sim/simulationEngine';
 import type { FormationType, OrderType } from './sim/types';
@@ -10,7 +11,8 @@ import { StellarLightRig } from './visual/lightRig';
 import { EnvironmentField, setActiveEnvironmentField } from './visual/environmentField';
 import { SpatialEventBus, CameraTrauma } from './visual/eventBus';
 import { createFiniteGuardPass } from './visual/finiteGuard';
-import { FRAME_BUDGETS, type QualityPresetId } from './visual/renderBudget';
+import { createLensingPass, projectLens, type ScreenLens } from './visual/lensingPass';
+import { FRAME_BUDGETS, RenderGovernor, type QualityPresetId } from './visual/renderBudget';
 import { loadDraxisCatalog, type DraxisCatalog } from './assets/draxisCatalog';
 import { DrakkenAssetLoader, type LoadedDrakkenInstance } from './assets/assetLoader';
 import { DraxisEffectController } from './assets/draxisEffects';
@@ -25,6 +27,7 @@ export class StarsilkApp {
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly composer: EffectComposer;
+  private readonly lensingPass: ShaderPass & { setLenses(lenses: ScreenLens[], aspect: number): void };
   private readonly bloomPass: UnrealBloomPass;
 
   private readonly lightRig = new StellarLightRig();
@@ -41,6 +44,7 @@ export class StarsilkApp {
   private readonly fleetVisual: ReturnType<typeof createFleetVisualEngine>;
   private readonly cameraRig: MultiScaleCameraRig;
   private readonly hud: TacticalHud;
+  private readonly governor = new RenderGovernor('balanced', false);
 
   private catalog: DraxisCatalog | null = null;
   private vortenbrayInstance: LoadedDrakkenInstance | null = null;
@@ -71,41 +75,43 @@ export class StarsilkApp {
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, FRAME_BUDGETS[this.quality].pixelRatio));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.toneMappingExposure = 0.96;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0x132238, 0.00011);
+    this.scene.fog = new THREE.FogExp2(0x101c2f, 0.000105);
 
     const aspect = (container.clientWidth || window.innerWidth) / Math.max(1, container.clientHeight || window.innerHeight);
-    this.camera = new THREE.PerspectiveCamera(58, aspect, 2.5, 24000);
+    this.camera = new THREE.PerspectiveCamera(58, aspect, 2.5, 26000);
 
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.lensingPass = createLensingPass();
+    this.composer.addPass(this.lensingPass);
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight),
-      0.16,
-      0.32,
-      0.90,
+      0.22,
+      0.38,
+      0.98,
     );
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(createFiniteGuardPass());
     this.composer.addPass(new OutputPass());
 
-    // Shared StellarLightRig & Three.js scene lights
+    // Shared StellarLightRig & Three.js scene lights (restrained highlight ceiling to protect Vortenbray details)
     this.lightRig.setStars([
-      { position: new THREE.Vector3(4200, 4800, -3600), color: new THREE.Color(0xd8ecff), radius: 420, intensity: 1.75 },
-      { position: new THREE.Vector3(-3400, 2600, 2800), color: new THREE.Color(0x69a4e8), radius: 260, intensity: 0.55 },
+      { position: new THREE.Vector3(4200, 4800, -3600), color: new THREE.Color(0xd8ecff), radius: 420, intensity: 1.55 },
+      { position: new THREE.Vector3(-3400, 2600, 2800), color: new THREE.Color(0x69a4e8), radius: 260, intensity: 0.5 },
     ]);
     this.lightRig.setQuality(this.quality);
     this.envMapRT = this.lightRig.buildEnvironment(this.renderer);
     if (this.envMapRT) this.scene.environment = this.envMapRT.texture;
 
-    const sunLight = new THREE.DirectionalLight(0xdbeeff, 2.25);
+    const sunLight = new THREE.DirectionalLight(0xdbeeff, 1.85);
     sunLight.position.set(4200, 4800, -3600);
-    const hemiLight = new THREE.HemisphereLight(0x6da4dd, 0x162235, 1.05);
-    const rimLight = new THREE.DirectionalLight(0xffca8a, 0.55);
+    const hemiLight = new THREE.HemisphereLight(0x6da4dd, 0x162235, 0.82);
+    const rimLight = new THREE.DirectionalLight(0xffca8a, 0.45);
     rimLight.position.set(-2200, 1200, 3200);
     this.scene.add(sunLight, hemiLight, rimLight);
 
@@ -118,7 +124,7 @@ export class StarsilkApp {
 
     this.vortenbrayCarrier.name = 'VORTENBRAY_CARRIER';
     this.vortenbrayEffects.setField(this.envField);
-    this.vortenbrayEffects.setParams(1.25, 2.2, 'inherit');
+    this.vortenbrayEffects.setParams(0.65, 0.9, 'inherit');
 
     this.scene.add(
       this.sky.group,
@@ -145,6 +151,10 @@ export class StarsilkApp {
       },
       onRestart: () => this.restart(),
       onQuality: (q) => this.setQuality(q),
+      onToggleAdaptive: () => {
+        this.governor.adaptiveEnabled = !this.governor.adaptiveEnabled;
+        this.hud.setAdaptiveState(this.governor.adaptiveEnabled);
+      },
       onToggleOverlay: () => this.setOverlayVisible(!this.pressureOverlayVisible),
       onSelectGroup: (slot) => {
         this.sim.selectControlGroup(slot);
@@ -176,8 +186,22 @@ export class StarsilkApp {
         instance.release();
         return;
       }
+      // Cap extreme authored emissive intensities cleanly so golden filaments & cyan core eye read cleanly without whiteout
+      instance.root.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const isFilament = /filament|ring/i.test(mesh.name);
+        const cap = isFilament ? 0.95 : 0.45;
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m of mats) {
+          const std = m as THREE.MeshStandardMaterial;
+          if (std && typeof std.emissiveIntensity === 'number') {
+            std.emissiveIntensity = Math.min(std.emissiveIntensity, cap);
+          }
+        }
+      });
+
       this.vortenbrayInstance = instance;
-      // Scale Vortenbray to monumental stratospheric height (~500m tall, ~790m wide)
       const vbScale = 62;
       this.vortenbrayCarrier.scale.setScalar(vbScale);
       instance.root.position.set(0, -4.0, 0);
@@ -318,6 +342,7 @@ export class StarsilkApp {
 
   public setQuality(preset: QualityPresetId): void {
     this.quality = preset;
+    this.governor.setPreset(preset);
     const b = FRAME_BUDGETS[preset];
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, b.pixelRatio));
     this.bloomPass.enabled = b.bloom;
@@ -376,28 +401,28 @@ export class StarsilkApp {
         const col = 0xff7b29;
         this.eventBus.publish({ type: 'impact', origin, energy: ev.energy, radius: ev.radius, propagationSpeed: 1800, color: col });
         this.activeFlashColor.setHex(col);
-        this.activeFlashIntensity = Math.max(this.activeFlashIntensity, 0.36);
+        this.activeFlashIntensity = Math.min(0.14, Math.max(this.activeFlashIntensity, 0.14));
         this.activeWaveOrigin.copy(origin);
         this.activeWaveRadius = 10;
         this.activeWaveColor.setHex(col);
-        this.activeWaveIntensity = 1.25;
-        this.trauma.add(ev.kind === 'capital_fracture' ? 0.35 : 0.42);
+        this.activeWaveIntensity = 0.85;
+        this.trauma.add(ev.kind === 'capital_fracture' ? 0.32 : 0.38);
       } else if (ev.kind === 'vacuum_deletion') {
         const col = 0x70d8ff;
         this.eventBus.publish({ type: 'drakken_action', origin, energy: ev.energy, radius: ev.radius, propagationSpeed: 2200, color: col });
         this.activeFlashColor.setHex(col);
-        this.activeFlashIntensity = Math.max(this.activeFlashIntensity, 0.26);
+        this.activeFlashIntensity = Math.min(0.14, Math.max(this.activeFlashIntensity, 0.12));
         this.activeWaveOrigin.copy(origin);
         this.activeWaveRadius = 10;
         this.activeWaveColor.setHex(col);
-        this.activeWaveIntensity = 1.1;
-        this.trauma.add(0.22);
+        this.activeWaveIntensity = 0.85;
+        this.trauma.add(0.2);
       } else if (ev.kind === 'debris_cloud_entry') {
-        this.lightRig.submitEmitter(origin, 0xff6e24, 2.6, 1500);
+        this.lightRig.submitEmitter(origin, 0xff6e24, 2.8, 1650);
       }
     }
 
-    this.activeFlashIntensity = Math.max(0, this.activeFlashIntensity - rawDt * 1.4);
+    this.activeFlashIntensity = Math.max(0, this.activeFlashIntensity - rawDt * 2.2);
     this.lightRig.setFlash(this.activeFlashColor, this.activeFlashIntensity);
     if (this.activeWaveIntensity > 0.01) {
       this.activeWaveRadius += rawDt * 1750;
@@ -437,13 +462,32 @@ export class StarsilkApp {
       );
     }
 
+    this.cameraRig.update(rawDt);
+
     const cloudDetail = this.quality === 'low' ? 2.0 : this.quality === 'balanced' ? 3.0 : 4.0;
     this.terrain.update(this.sim.state.simTime, this.sim.state.scars, vb.pressureIntensity);
-    this.sky.update(this.sim.state.simTime, vb, this.sim.state.blossoms, cloudDetail);
-    this.fleetVisual.update(this.sim.state, 1.0);
+    this.sky.update(this.sim.state.simTime, vb, this.sim.state.blossoms, cloudDetail, this.camera.position);
+    this.fleetVisual.update(this.sim.state, 1.0, this.camera.position);
     this.lightRig.commitEmitters();
 
-    this.cameraRig.update(rawDt);
+    // Subtle atmospheric refraction lensing around active unfolding/collapsing vacuum blossoms (k < 0.8 -> no black-hole disk)
+    const lenses: ScreenLens[] = [];
+    if (this.quality !== 'low') {
+      for (const b of this.sim.state.blossoms) {
+        if (b.phase !== 'inversion' && b.phase !== 'collapse') continue;
+        const visualR = Math.min(b.radius * 0.44, 112);
+        const lens = projectLens(
+          this.camera,
+          new THREE.Vector3(b.position.x, b.position.y, b.position.z),
+          visualR * 0.65,
+          0.45,
+        );
+        if (lens) lenses.push(lens);
+        if (lenses.length >= 4) break;
+      }
+    }
+    this.lensingPass.setLenses(lenses, this.camera.aspect);
+
     this.trauma.apply(this.camera);
     this.renderer.info.reset();
     this.composer.render();
@@ -451,8 +495,11 @@ export class StarsilkApp {
 
     const tel = this.sim.getTelemetry();
     const aftermath = this.sim.getAftermath();
+    const { p50Ms, p95Ms } = this.governor.getPercentiles();
     this.hud.update(this.sim.state, tel, aftermath, this.cameraRig.mode, this.paused, this.cameraRig.marquee, {
       fps: this.fpsSmoothed,
+      p50Ms,
+      p95Ms,
       draws: this.renderer.info.render.calls,
       triangles: this.renderer.info.render.triangles,
       vortenbrayStatus: this.vortenbrayStatus,
@@ -466,6 +513,8 @@ export class StarsilkApp {
     const rawDt = Math.min(0.1, Math.max(0.001, (nowMs - this.lastTimeMs) / 1000));
     this.lastTimeMs = nowMs;
     this.fpsSmoothed = this.fpsSmoothed * 0.9 + (1 / rawDt) * 0.1;
+    const adapted = this.governor.recordFrameMs(rawDt * 1000);
+    if (adapted) this.setQuality(adapted);
     this.renderOnce(rawDt);
   };
 
@@ -484,14 +533,21 @@ export class StarsilkApp {
       },
       getTelemetry: () => this.sim.getTelemetry(),
       getAftermath: () => this.sim.getAftermath(),
-      getRenderStats: () => ({
-        fps: Number(this.fpsSmoothed.toFixed(2)),
-        draws: this.renderer.info.render.calls,
-        triangles: this.renderer.info.render.triangles,
-        quality: this.quality,
-        cameraMode: this.cameraRig.mode,
-        paused: this.paused,
-      }),
+      getHudLayoutRects: () => this.hud.getLayoutRects(),
+      getRenderStats: () => {
+        const { p50Ms, p95Ms } = this.governor.getPercentiles();
+        return {
+          fps: Number(this.fpsSmoothed.toFixed(2)),
+          p50Ms,
+          p95Ms,
+          adaptiveEnabled: this.governor.adaptiveEnabled,
+          draws: this.renderer.info.render.calls,
+          triangles: this.renderer.info.render.triangles,
+          quality: this.quality,
+          cameraMode: this.cameraRig.mode,
+          paused: this.paused,
+        };
+      },
       getVortenbrayStatus: () => {
         const inst = this.vortenbrayInstance;
         let sampleNodePos: [number, number, number] | null = null;
@@ -519,7 +575,26 @@ export class StarsilkApp {
       focusVortenbray: () => {
         this.cameraRig.setMode('free', true);
         const vb = this.sim.state.vortenbray.position;
-        this.cameraRig.focusPoint(new THREE.Vector3(vb.x, vb.y, vb.z), new THREE.Vector3(360, 120, 620));
+        const target = new THREE.Vector3(vb.x, vb.y, vb.z);
+        const baseOff = new THREE.Vector3(-480, -110, 780);
+        const bestOff = baseOff.clone();
+        for (let step = 0; step < 10; step++) {
+          const ang = step * 0.6;
+          const rotOff = new THREE.Vector3(
+            baseOff.x * Math.cos(ang) - baseOff.z * Math.sin(ang),
+            baseOff.y,
+            baseOff.x * Math.sin(ang) + baseOff.z * Math.cos(ang),
+          );
+          const candidate = target.clone().add(rotOff);
+          const clear = this.sim.state.blossoms.every(
+            (b) => candidate.distanceTo(new THREE.Vector3(b.position.x, b.position.y, b.position.z)) >= b.maxRadius * 1.35,
+          );
+          if (clear) {
+            bestOff.copy(rotOff);
+            break;
+          }
+        }
+        this.cameraRig.focusPoint(target, bestOff);
         this.cameraRig.snapToMode('free');
       },
       focusCapital: (id?: number) => {
@@ -533,11 +608,37 @@ export class StarsilkApp {
         this.cameraRig.snapToMode('free');
         return true;
       },
+      focusCapitalFracture: (capId?: number) => {
+        const chunks = this.sim.state.chunks.filter(
+          (c) => !c.impacted && (capId !== undefined ? c.parentVesselId === capId : c.scale >= 1.0),
+        );
+        if (chunks.length === 0) return false;
+        const centroid = new THREE.Vector3();
+        for (const c of chunks) {
+          centroid.x += c.position.x;
+          centroid.y += c.position.y;
+          centroid.z += c.position.z;
+        }
+        centroid.divideScalar(chunks.length);
+        this.cameraRig.setMode('free', true);
+        this.cameraRig.focusPoint(centroid, new THREE.Vector3(210, 85, 290));
+        this.cameraRig.snapToMode('free');
+        return true;
+      },
       focusActiveDebris: () => {
-        const ch = this.sim.state.chunks.find((c) => !c.impacted) ?? this.sim.state.chunks[0];
+        const ch = this.sim.state.chunks.find((c) => !c.impacted && c.scale >= 1.0) ?? this.sim.state.chunks[0];
         if (!ch) return false;
         this.cameraRig.setMode('free', true);
-        this.cameraRig.focusPoint(new THREE.Vector3(ch.position.x, ch.position.y, ch.position.z), new THREE.Vector3(140, 65, 190));
+        this.cameraRig.focusPoint(new THREE.Vector3(ch.position.x, ch.position.y, ch.position.z), new THREE.Vector3(160, 70, 220));
+        this.cameraRig.snapToMode('free');
+        return true;
+      },
+      focusVacuumBlossom: () => {
+        const inv = [...this.sim.state.blossoms].reverse().find((b) => b.phase === 'inversion');
+        const b = inv ?? this.sim.state.blossoms[this.sim.state.blossoms.length - 1];
+        if (!b) return false;
+        this.cameraRig.setMode('free', true);
+        this.cameraRig.focusPoint(new THREE.Vector3(b.position.x, b.position.y, b.position.z), new THREE.Vector3(210, 55, 240));
         this.cameraRig.snapToMode('free');
         return true;
       },
@@ -545,7 +646,7 @@ export class StarsilkApp {
         const b = this.sim.state.blossoms[0];
         if (!b) return false;
         this.cameraRig.setMode('free', true);
-        this.cameraRig.focusPoint(new THREE.Vector3(b.position.x, b.position.y, b.position.z), new THREE.Vector3(240, 120, 320));
+        this.cameraRig.focusPoint(new THREE.Vector3(b.position.x, b.position.y, b.position.z), new THREE.Vector3(210, 55, 240));
         this.cameraRig.snapToMode('free');
         return true;
       },
@@ -571,6 +672,15 @@ export class StarsilkApp {
         );
         for (const l of liners.slice(0, this.sim.state.objective.evacTarget)) {
           l.position.y = 2580;
+        }
+        this.sim.stepFixed(FIXED_DT);
+      },
+      forceDefeatCheckState: () => {
+        const liners = this.sim.state.vessels.filter(
+          (v) => (v.vesselClass === 'evac_liner' || v.vesselClass === 'freighter') && v.alive && !v.evacuated,
+        );
+        for (const l of liners.slice(0, this.sim.state.objective.maxAllowedLost)) {
+          this.sim.applyDirectCapitalDamage(l.id, 9999);
         }
         this.sim.stepFixed(FIXED_DT);
       },

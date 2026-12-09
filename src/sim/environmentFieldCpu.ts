@@ -1,41 +1,94 @@
 import { clamp, dist3, smoothstep, type SeededRng, type Vec3 } from './prng';
 import type { SimulationState, VacuumBlossomState } from './types';
 
+function hash2D(ix: number, iz: number): number {
+  let n = Math.imul(ix, 374761393) + Math.imul(iz, 668265263) + 1442695041;
+  n = (n ^ (n >>> 13)) | 0;
+  n = Math.imul(n, 1274126177);
+  n ^= n >>> 16;
+  return (n >>> 0) / 4294967296;
+}
+
+function valueNoise2D(x: number, z: number): number {
+  const ix = Math.floor(x);
+  const iz = Math.floor(z);
+  const fx = x - ix;
+  const fz = z - iz;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uz = fz * fz * (3 - 2 * fz);
+
+  const a = hash2D(ix, iz);
+  const b = hash2D(ix + 1, iz);
+  const c = hash2D(ix, iz + 1);
+  const d = hash2D(ix + 1, iz + 1);
+
+  return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz;
+}
+
+function ridgedMultifractal(x: number, z: number): number {
+  let sum = 0;
+  let amp = 0.52;
+  let freq = 0.00058;
+  let weight = 1.0;
+
+  for (let oct = 0; oct < 5; oct++) {
+    const n = valueNoise2D(x * freq + oct * 19.7, z * freq - oct * 31.3);
+    let signal = 1 - Math.abs(n * 2 - 1);
+    signal = Math.pow(signal, 1.85) * weight;
+    weight = clamp(signal * 1.45, 0.25, 1.0);
+    sum += signal * amp;
+    freq *= 2.12;
+    amp *= 0.5;
+  }
+  return sum;
+}
+
 /**
  * Shared deterministic Sector Te terrain height function (in meters).
- * Used identically by both CPU wreckage impact physics and 3D terrain mesh generation.
- * Southern promontory around (0, 2150) hosts the elevated Command Observatory terrace.
+ * Uses a 5-octave domain-warped ridged multifractal so CPU debris impact physics
+ * and high-resolution GPU alpine terrain match identically.
+ * Southern promontory around (0, 2120) hosts the elevated Command Observatory terrace.
  */
 export function sectorTeTerrainHeight(x: number, z: number): number {
-  const rx = x * 0.00055;
-  const rz = z * 0.00055;
+  const warpX = (valueNoise2D(x * 0.00038 + 11.3, z * 0.00038 - 7.1) - 0.5) * 680;
+  const warpZ = (valueNoise2D(x * 0.00038 - 23.7, z * 0.00038 + 17.9) - 0.5) * 680;
+  const wx = x + warpX;
+  const wz = z + warpZ;
 
-  // Multi-octave ridged alpine waves
-  const w1 = 1 - Math.abs(Math.sin(rx * 1.8 + Math.cos(rz * 1.4) * 0.7));
-  const w2 = 1 - Math.abs(Math.sin(rx * 3.7 - rz * 2.9 + 1.1));
-  const w3 = Math.sin(rx * 8.1 + rz * 6.4) * 0.5 + 0.5;
-  let h = w1 * 210 + w2 * 95 + w3 * 28;
+  const ridge = ridgedMultifractal(wx, wz);
+  const fineCrest = Math.pow(1 - Math.abs(valueNoise2D(wx * 0.0036, wz * 0.0036) * 2 - 1), 2.1);
 
-  // Central glacial valley channel running roughly North-South (-Z to +Z)
-  const valleyDist = Math.abs(x + Math.sin(z * 0.0007) * 340);
-  const valleyFactor = smoothstep(140, 1250, valleyDist);
-  h = h * (0.28 + 0.72 * valleyFactor) + valleyFactor * 70;
+  // Monumental jagged alpine range (baseline + high peaks)
+  let h = 44 + ridge * 680 + fineCrest * 85;
 
-  // Perimeter massif ring creating monumental horizon scale
-  const r = Math.sqrt(x * x + z * z);
-  const rim = smoothstep(1600, 3250, r);
-  h += rim * (290 + 180 * Math.abs(Math.sin(Math.atan2(z, x) * 5.0 + rx * 2.0)));
+  // Broad flat-bottomed glacial valley basin running North-South (z in [-1850, 2020]) to cliff beneath Observatory
+  const valleyCenterX = Math.sin(z * 0.00055) * 260;
+  const valleyDist = Math.abs(x - valleyCenterX);
+  const valleyWidthMix = smoothstep(320, 1380, valleyDist);
+  const valleyZone = (1 - smoothstep(1960, 2160, z)) * smoothstep(-1850, -900, z);
+  const valleyCarve = valleyZone * (1 - valleyWidthMix);
+  const floorUndulation = valueNoise2D(x * 0.0022, z * 0.0022) * 34;
+  h = h * (1 - valleyCarve * 0.9) + (42 + floorUndulation) * (valleyCarve * 0.9);
 
-  // Southern Observatory Promontory plateau centered at (0, 2120)
-  const obsDx = x - 0;
+  // Towering flanking walls and outer perimeter mountain massif (550m - 1180m peaks), open through southern canyon overlook
+  const r = Math.hypot(x, z);
+  const rim = smoothstep(1380, 3450, r) * (1 - valleyCarve);
+  if (rim > 0.001) {
+    const spurDetail = ridgedMultifractal(wx * 1.35 + 41.2, wz * 1.35 - 18.6);
+    h += rim * (320 + spurDetail * 540);
+  }
+
+  // Southern Observatory Promontory plateau centered at (0, 2120) with steep northern cliff into valley basin
+  const obsDx = x;
   const obsDz = z - 2120;
-  const obsDist = Math.sqrt(obsDx * obsDx + obsDz * obsDz);
-  if (obsDist < 380) {
-    const blend = 1 - smoothstep(130, 380, obsDist);
+  const obsDist = Math.hypot(obsDx, obsDz);
+  if (obsDist < 245) {
+    const northBias = obsDz < 0 ? 1.45 : 0.85;
+    const blend = 1 - smoothstep(82, 245, obsDist * northBias);
     h = h * (1 - blend) + 355 * blend;
   }
 
-  return Math.max(12, h);
+  return clamp(h, 28, 1240);
 }
 
 export const OBSERVATORY_SITE = { x: 0, y: sectorTeTerrainHeight(0, 2120), z: 2120 };

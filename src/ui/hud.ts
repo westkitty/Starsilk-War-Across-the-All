@@ -1,5 +1,6 @@
 import type {
   AftermathSummary,
+  CapitalComponentId,
   FormationType,
   OrderType,
   SimulationState,
@@ -14,6 +15,7 @@ export interface HudCallbacks {
   onSpeed: (mult: number) => void;
   onRestart: () => void;
   onQuality: (preset: QualityPresetId) => void;
+  onToggleAdaptive: () => void;
   onToggleOverlay: () => void;
   onSelectGroup: (slot: number) => void;
   onOrder: (order: OrderType) => void;
@@ -24,12 +26,15 @@ export interface HudCallbacks {
 
 export class TacticalHud {
   private readonly root: HTMLDivElement;
+  private readonly topbarEl: HTMLDivElement;
   private readonly marqueeEl: HTMLDivElement;
   private readonly diagEl: HTMLDivElement;
   private readonly aftermathEl: HTMLDivElement;
   private readonly objEl: HTMLDivElement;
+  private readonly helpEl: HTMLDivElement;
   private readonly selStatusEl: HTMLSpanElement;
   private readonly diagBodyEl: HTMLDivElement;
+  private readonly adaptiveBtn: HTMLButtonElement;
   private readonly camBtns = new Map<CameraModeId, HTMLButtonElement>();
   private readonly pauseBtn: HTMLButtonElement;
   private readonly overlayBtn: HTMLButtonElement;
@@ -37,6 +42,7 @@ export class TacticalHud {
 
   private hudHidden = false;
   private diagOpen = false;
+  private helpOpen = false;
   private aftermathDismissed = false;
   private lastObjectiveStatus: string = 'active';
 
@@ -54,13 +60,18 @@ export class TacticalHud {
     restoreBtn.onclick = () => this.setHudHidden(false);
     this.root.appendChild(restoreBtn);
 
+    // Non-overlapping flex column stack holding topbar + objective + optional help popover
+    const topStack = document.createElement('div');
+    topStack.className = 'hud-top-stack hud-panel';
+
     // Top Bar
     const topbar = document.createElement('div');
-    topbar.className = 'hud-topbar hud-panel';
+    topbar.className = 'hud-topbar';
+    this.topbarEl = topbar;
 
     const leftStrip = document.createElement('div');
     leftStrip.className = 'hud-strip';
-    leftStrip.innerHTML = `<span class="brand-title">STARSILK: WAR ACROSS THE ALL</span><span class="dev-pill">M1 DEV BUILD</span><span class="theater-pill">Sector Te · Undated Incident</span>`;
+    leftStrip.innerHTML = `<span class="brand-title">STARSILK: WAR ACROSS THE ALL</span><span class="dev-pill">M3 SECTOR TE BUILD</span><span class="theater-pill">Sector Te · Undated Incident</span>`;
 
     const rightStrip = document.createElement('div');
     rightStrip.className = 'hud-strip';
@@ -116,6 +127,16 @@ export class TacticalHud {
     this.overlayBtn.onclick = () => cb.onToggleOverlay();
     rightStrip.appendChild(this.overlayBtn);
 
+    const helpBtn = document.createElement('button');
+    helpBtn.className = 'hud-btn';
+    helpBtn.textContent = '?';
+    helpBtn.setAttribute('aria-label', 'Toggle controls help');
+    helpBtn.onclick = () => {
+      this.helpOpen = !this.helpOpen;
+      this.helpEl.classList.toggle('open', this.helpOpen);
+    };
+    rightStrip.appendChild(helpBtn);
+
     const hideBtn = document.createElement('button');
     hideBtn.className = 'hud-btn';
     hideBtn.textContent = 'Hide (H)';
@@ -129,12 +150,30 @@ export class TacticalHud {
     rightStrip.appendChild(restartBtn);
 
     topbar.append(leftStrip, rightStrip);
-    this.root.appendChild(topbar);
+    topStack.appendChild(topbar);
 
-    // Objective & Telemetry Card
+    // Objective & Telemetry Card (flows directly beneath topbar — never overlaps)
     this.objEl = document.createElement('div');
-    this.objEl.className = 'hud-objective hud-panel';
-    this.root.appendChild(this.objEl);
+    this.objEl.className = 'hud-objective';
+    topStack.appendChild(this.objEl);
+
+    // Compact Controls Help Popover
+    this.helpEl = document.createElement('div');
+    this.helpEl.className = 'hud-help-popover';
+    this.helpEl.innerHTML = `
+      <div style="font-weight:700;color:#69d2ff;">CONTROLS &amp; COMMANDS</div>
+      <div class="help-list">
+        <span class="help-key">1 / 2 / 3</span><span>Observatory / Fleet Command / Free Camera</span>
+        <span class="help-key">WASD / QE</span><span>Pan / Ascend &amp; Descend</span>
+        <span class="help-key">LMB Drag</span><span>Select / Marquee Squadron (Shift+LMB Add)</span>
+        <span class="help-key">RMB</span><span>Order Selected Units / Orbit Command Cam</span>
+        <span class="help-key">P / H / F</span><span>Pressure Contours / Hide HUD / Focus Unit</span>
+        <span class="help-key">Space / R</span><span>Pause Sim (Cameras stay live) / Restart</span>
+        <span class="help-key">Shift+D</span><span>Open Performance &amp; Fracture Diagnostics</span>
+      </div>
+    `;
+    topStack.appendChild(this.helpEl);
+    this.root.appendChild(topStack);
 
     // Bottom Command Bar
     const cmdBar = document.createElement('div');
@@ -208,7 +247,11 @@ export class TacticalHud {
     blosBtn.className = 'hud-btn';
     blosBtn.textContent = 'Spawn Blossom';
     blosBtn.onclick = () => cb.onTestVacuumBlossom();
-    diagBtns.append(fracBtn, blosBtn);
+    this.adaptiveBtn = document.createElement('button');
+    this.adaptiveBtn.className = 'hud-btn';
+    this.adaptiveBtn.textContent = 'Adaptive: Off';
+    this.adaptiveBtn.onclick = () => cb.onToggleAdaptive();
+    diagBtns.append(fracBtn, blosBtn, this.adaptiveBtn);
     this.diagEl.appendChild(diagBtns);
     this.root.appendChild(this.diagEl);
 
@@ -223,6 +266,13 @@ export class TacticalHud {
     this.root.appendChild(this.marqueeEl);
 
     parent.appendChild(this.root);
+  }
+
+  public getLayoutRects(): { topbarBottom: number; objectiveTop: number } {
+    return {
+      topbarBottom: this.topbarEl.getBoundingClientRect().bottom,
+      objectiveTop: this.objEl.getBoundingClientRect().top,
+    };
   }
 
   public setHudHidden(hidden: boolean): void {
@@ -247,6 +297,11 @@ export class TacticalHud {
     this.qualitySel.value = preset;
   }
 
+  public setAdaptiveState(enabled: boolean): void {
+    this.adaptiveBtn.textContent = `Adaptive: ${enabled ? 'On' : 'Off'}`;
+    this.adaptiveBtn.classList.toggle('active', enabled);
+  }
+
   public resetAftermath(): void {
     this.aftermathDismissed = false;
     this.lastObjectiveStatus = 'active';
@@ -260,7 +315,14 @@ export class TacticalHud {
     cameraMode: CameraModeId,
     paused: boolean,
     marquee: CameraSelectionBox,
-    renderStats: { fps: number; draws: number; triangles: number; vortenbrayStatus: string },
+    renderStats: {
+      fps: number;
+      p50Ms: number;
+      p95Ms: number;
+      draws: number;
+      triangles: number;
+      vortenbrayStatus: string;
+    },
   ): void {
     for (const [m, btn] of this.camBtns.entries()) {
       btn.classList.toggle('active', m === cameraMode);
@@ -270,19 +332,58 @@ export class TacticalHud {
 
     this.selStatusEl.textContent = `${tel.selectedCount} selected`;
 
+    // Compact capital subsystem strip when selected OR critical fracture occurs
+    const alertCap =
+      sim.vessels.find(
+        (v) =>
+          v.vesselClass === 'capital' &&
+          v.alive &&
+          (v.destructionStage === 'fracture' || v.destructionStage === 'localized_rupture'),
+      ) ??
+      sim.vessels.find((v) => v.vesselClass === 'capital' && v.alive && sim.selectedIds.has(v.id));
+
+    let capStripHtml = '';
+    if (alertCap && alertCap.components) {
+      const hullPct = Math.round((alertCap.hp / alertCap.maxHp) * 100);
+      const subNames: Array<[CapitalComponentId, string]> = [
+        ['prow', 'Prow'],
+        ['weapons', 'Weap'],
+        ['port_engine', 'Port'],
+        ['starboard_engine', 'Stbd'],
+        ['sensors', 'Sens'],
+        ['spine', 'Spine'],
+      ];
+      const tags = subNames
+        .map(([key, label]) => {
+          const dead = alertCap.components![key].destroyed;
+          return `<span class="cap-sub-tag${dead ? ' dead' : ''}">${label}</span>`;
+        })
+        .join('');
+      capStripHtml = `
+        <div class="cap-strip">
+          <div class="cap-strip-title"><span>${alertCap.callsign}</span><span>${hullPct}% (${alertCap.destructionStage})</span></div>
+          <div class="cap-subs">${tags}</div>
+        </div>
+      `;
+    }
+
     const vbPhase = sim.vortenbray.semantic.toUpperCase();
     this.objEl.innerHTML = `
-      <div class="obj-row"><span>Evacuation Corridor</span><span class="obj-val">${sim.objective.evacuatedCount} / ${sim.objective.evacTarget}</span></div>
-      <div class="obj-row"><span>Transports Lost</span><span class="obj-val" style="color:${sim.objective.lostTransports > 5 ? '#ff6b57' : '#ffbe5c'}">${sim.objective.lostTransports} / ${sim.objective.maxAllowedLost}</span></div>
-      <div class="obj-row"><span>Active Sim Vessels</span><span class="obj-val">${tel.activeSimulatedVessels}</span></div>
-      <div class="obj-row"><span>Vacuum Deleted / Debris</span><span class="obj-val">${tel.deletedByVacuum} / ${tel.activeDebrisChunks}</span></div>
-      <div class="obj-row"><span>Vortenbray State</span><span class="obj-val">${vbPhase}</span></div>
+      <div class="obj-grid">
+        <div class="obj-row"><span>Evacuation Corridor</span><span class="obj-val">${sim.objective.evacuatedCount} / ${sim.objective.evacTarget}</span></div>
+        <div class="obj-row"><span>Transports Lost</span><span class="obj-val" style="color:${sim.objective.lostTransports > 5 ? '#ff6b57' : '#ffbe5c'}">${sim.objective.lostTransports} / ${sim.objective.maxAllowedLost}</span></div>
+        <div class="obj-row"><span>Active Sim Vessels</span><span class="obj-val">${tel.activeSimulatedVessels}</span></div>
+        <div class="obj-row"><span>Vacuum Deleted / Debris</span><span class="obj-val">${tel.deletedByVacuum} / ${tel.activeDebrisChunks}</span></div>
+        <div class="obj-row"><span>Vortenbray State</span><span class="obj-val">${vbPhase}</span></div>
+      </div>
+      ${capStripHtml}
       <div class="obj-note">${sim.objective.outcomeNote}</div>
     `;
 
     if (this.diagOpen) {
       this.diagBodyEl.innerHTML = `
         <span>FPS</span><span>${renderStats.fps.toFixed(1)}</span>
+        <span>Frame p50 / p95</span><span>${renderStats.p50Ms} / ${renderStats.p95Ms} ms</span>
         <span>Draw Calls</span><span>${renderStats.draws}</span>
         <span>Triangles</span><span>${renderStats.triangles.toLocaleString()}</span>
         <span>Sim Time</span><span>${sim.simTime.toFixed(1)}s</span>
