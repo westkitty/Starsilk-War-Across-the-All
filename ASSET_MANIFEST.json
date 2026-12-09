@@ -1,0 +1,75 @@
+{
+  "schemaVersion": "1.0.0",
+  "project": "Starsilk: War Across the All",
+  "milestone": "M0",
+  "publicSafe": true,
+  "assets": [
+    {
+      "id": "drk_012_vortenbray",
+      "subject": "Vortenbray (012 Atmos-Engine)",
+      "category": "drakken-glb",
+      "canonStatus": "canon-core-35",
+      "runtimeUri": "public/assets/models/drakken/012_vortenbray.glb",
+      "webUri": "./assets/models/drakken/012_vortenbray.glb",
+      "donor": {
+        "repository": "https://github.com/westkitty/Starsilk-The-Living-All",
+        "commit": "eff7a04aa94de49079baf92ceade01fbf8cfa2a0",
+        "path": "public/models/drakken/012_vortenbray.glb",
+        "originalAuthoring": "Authored Blender GLB master (private production archive)"
+      },
+      "licenseAndPermission": "Author-owned Starsilk production asset; authorized for Starsilk: War Across the All runtime redistribution.",
+      "status": "BYTES_VERIFIED",
+      "fileBytes": 7626940,
+      "sourceSha256": "8caa2f3e45b39f127724b859306e746c1ef44706925fea5193c96f85116c4829",
+      "runtimeSha256": "8caa2f3e45b39f127724b859306e746c1ef44706925fea5193c96f85116c4829",
+      "gltf": {
+        "version": "2.0",
+        "generator": "Khronos glTF Blender I/O v5.2.41",
+        "rootName": "VB_Rig",
+        "meshes": 16,
+        "materials": 9,
+        "textures": 0,
+        "triangles": 80894,
+        "embeddedClips": [],
+        "contextNodes": [],
+        "sockets": ["intake", "pressure", "extrusion"],
+        "bounds": {
+          "min": [-6.24952, 0.07, -6.43195],
+          "max": [6.49059, 8.18055, 6.38484]
+        },
+        "upAxis": "Y",
+        "canonicalScaleEstimateMeters": 950,
+        "scaleIsEstimated": true
+      },
+      "semanticController": "DraxisAnimator (vortex_column) + DraxisEffectController (barometric_vortex)",
+      "allowedTheaters": ["sector-te", "war-sandbox", "inspection-bay"],
+      "processingChanges": "None (exact byte-identical runtime copy of verified Living All master).",
+      "loaderOwnership": "src/assets/assetLoader.ts (ref-counted cache)"
+    },
+    {
+      "id": "draxis_registry_65",
+      "subject": "DRAXIS 65-Model Metadata Registry",
+      "category": "registry-json",
+      "canonStatus": "mixed-canon-and-provisional",
+      "runtimeUri": "public/assets/draxis/registry.json",
+      "webUri": "./assets/draxis/registry.json",
+      "donor": {
+        "repository": "https://github.com/westkitty/Starsilk-The-Living-All",
+        "commit": "eff7a04aa94de49079baf92ceade01fbf8cfa2a0",
+        "path": "public/draxis/registry.json"
+      },
+      "licenseAndPermission": "Author-owned Starsilk production metadata derived from Drakken_Lineage and Living All.",
+      "status": "INTEGRATED",
+      "totalEntries": 65,
+      "breakdown": {
+        "canon-core-35": 35,
+        "canon-locked-expansion": 2,
+        "origin-companion": 2,
+        "provisional-expansion": 21,
+        "experimental-variant": 5
+      },
+      "processingChanges": "Rebased glbPath to ./assets/models/drakken/ and added explicit runtimeStatus (RUNTIME_PACKAGED vs CATALOGUED_NOT_PACKAGED).",
+      "loaderOwnership": "src/assets/drakkenCatalog.ts"
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "name": "starsilk-war-across-the-all",
+  "version": "0.1.0-m1",
+  "private": true,
+  "type": "module",
+  "description": "Starsilk: War Across the All — real-time 3D celestial warfare experience across Sector Te, Pharos, and the Aureal Gate.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "validate:assets": "node scripts/validate_assets.mjs",
+    "e2e:m1": "node scripts/e2e/verifyM1.mjs"
+  },
+  "dependencies": {
+    "three": "0.174.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.174.0",
+    "typescript": "5.7.3",
+    "vite": "6.4.6",
+    "vitest": "5.1.2"
+  }
+}
