@@ -1,12 +1,15 @@
 # Operational State — Starsilk: War Across the All
 
-- **Current Milestone**: `M3` (Sector Te Complete + Shared Fleet/Destruction Hardening + Artistic Visual Refinement Pass) — **Implemented, Tested & Verified**; `M4` (Pharos: Siege of the Ruby Eclipse) next.
+- **Current Milestone**: `M4` (Theater II: Pharos — Siege of the Ruby Eclipse + Multi-Theater Switching & Lifecycle) — **Implemented, Tested & Verified**; `M5` (Aureal Gate & Hal'Ven Heliocide) next.
 - **Target Repository**: `https://github.com/westkitty/Starsilk-War-Across-the-All` (branch `main`, public).
-- **Live GitHub Pages Target**: `https://westkitty.github.io/Starsilk-War-Across-the-All/` (`M3 SECTOR TE BUILD`).
+- **Live GitHub Pages Target**: `https://westkitty.github.io/Starsilk-War-Across-the-All/` (`M4 MULTI-THEATER BUILD`).
 
 ## Verified Environment & Toolchain
 - **Remote VM**: Ubuntu 24.04 x86_64 (2 vCPU, 7.8 GiB RAM), Node v22.23.5, npm 12.2.2, `git-lfs 3.4.1`, `ffmpeg 6.1.1`, `@gltf-transform/cli 4.5.1`, global Node `playwright@1.65.1` (`PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright`, Chromium 1255).
-- **Headless WebGL2**: Verified live via ANGLE SwiftShader (`62.23 FPS` smoothed, `p50Ms: 33.3`, `p95Ms: 100`, `163` draw calls, `294,081` triangles on `balanced` preset).
+- **Headless WebGL2 (ANGLE SwiftShader, `1440×900`, `balanced`)**:
+  - Sector Te (`verifySectorTe.mjs` M4 regression): `62.31 FPS` smoothed, `p50Ms: 33.3`, `p95Ms: 100`, `162` draw calls, `294,069` triangles.
+  - Pharos (`verifyPharos.mjs`): `62.82 FPS` smoothed, `p50Ms: 33.3`, `p95Ms: 100`, `182` draw calls, `79,503` triangles.
+  - 5x Repeated Theater Switch (`pharos <-> sector-te`): bounded exact `geometries=110 / textures=34 -> geometries=110 / textures=34`.
 - **Capability Limitations**:
   - Remote software rendering (SwiftShader) is valid for functional/visual/comparative testing, NOT Apple Silicon / Brave hardware FPS performance (`NOT TESTED`).
   - `blender` is not installed in the remote VM; verified GLBs from `Starsilk-The-Living-All` are used directly without unnecessary regeneration.
@@ -20,10 +23,11 @@
 ## Milestone Status
 - **M0 (Environment Lock & Intake)**: `COMPLETE` (`db0b67e`).
 - **M1 (Sector Te Vertical Slice)**: `COMPLETE` (`22f3a7c`).
-- **M2 & M3 (Sector Te Complete, Fleet/Destruction Hardening & Visual Refinement Pass)**: `COMPLETE`:
-  - Domain-warped 5-octave ridged multifractal alpine terrain + open central chasm directly beneath the Southern Observatory glass balustrade; slope-filtered deeply-anchored valley metropolis + 2 Evacuation Spaceport cradles; magma-veined impact scars.
-  - Refined Vortenbray sky cathedral: high orbital zenith crescent, camera-proximity cloud fade, seamless hyperbolic mist funnel, dual-tier 18-petal cobalt/frost-white origami vacuum blossoms + `lensingPass` subtle atmospheric refraction + `DraxisEffectController` soft ionization shader.
-  - Upgraded modular 6-section naval capital cruisers, fractured gunmetal sections with glowing internal molten ribs, wispy bow-shock plasma (capital-scale), billowing soot plumes, and spark trails.
-  - M2 fleet autonomy: vacuum-blossom telegraph evasion steering (respecting `hold`), coordinated Drakken raiding vs Vortenbray screening, escort counter-screening, `RenderGovernor` rolling `p50/p95` telemetry, non-overlapping responsive HUD + capital subsystem strip + controls help (`?`).
-  - Fixed `.github/workflows/deploy-pages.yml` YAML colon quoting bug (`YAML OK`), verified `15/15` Vitest tests, verified full `verifySectorTe.mjs` Chromium WebGL2 E2E (victory, defeat, restarts, mobile non-overlap, 0 console/HTTP errors).
-- **Next Action**: Wave 3 — **M4: Theater II (Pharos: The Siege of the Ruby Eclipse, Year 121)**.
+- **M2 & M3 (Sector Te Complete, Fleet/Destruction Hardening & Visual Refinement Pass)**: `COMPLETE` (`23dd41e`).
+- **M4 (Pharos — Siege of the Ruby Eclipse & Multi-Theater Lifecycle)**: `COMPLETE`:
+  - `320` autonomous Pharos fleet vessels (`6` capitals, `96` frigates, `168` interceptors, `6` reserve tenders, `6` unlabeled `NODE-PYLON-01..06` hardpoints, `38` unlabeled `NODE-DEF-01..38` defense craft) sharing the pure-TS 60 Hz engine (`0` Sector Te vacuum blossoms, `0` Blood Ring / Siege Wall / Meridian elements).
+  - Dual-tone crimson-magenta vs indigo-violet Pharos Nebula sky, backlit dark occulting Ruby Eclipse corona (`PHAROS_ECLIPSE_POS`), 260 deterministic basalt/gunmetal orbital rubble fragments (`lightRig.injectInto`), and `P`-toggled tactical vector/reticle overlay.
+  - Colossal navigable Drakken Forward Node (~2,400m axial spine with amber core + 8 biomechanical tendrils + 3 open hollow concentric rings `r=540/760/920` + 6 live-synced `NODE-PYLON` assemblies) and Administration dorsal Observation Deck (`PHAROS_OBSERVATORY_SITE`).
+  - True zero-gravity orbital debris physics (`inAtmosphere = false`, `smokeIntensity = 0`, zero-g sparks, inertial 3D drift without ground impacts) and Year 121 unsettled strategic record local victory/defeat/restart flow.
+  - `mountTheater()` multi-theater lifecycle disposing previous theater assets + prior `envMapRT`, clearing pooled debris, switching `MultiScaleCameraRig`, `StellarLightRig` occluders/stars, and `TacticalHud` dropdown cleanly (`19/19` Vitest passing, Sector Te regression E2E + Pharos E2E + visual audit passed).
+- **Next Action**: Wave 4 — **M5: Theater III (The Aureal Gate, Year 170) & Distinct Subsequent Hal'Ven Heliocide**.

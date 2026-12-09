@@ -6,7 +6,13 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
 import { SimulationEngine, FIXED_DT } from './sim/simulationEngine';
-import type { FormationType, OrderType } from './sim/types';
+import type { FormationType, OrderType, TheaterId } from './sim/types';
+import { OBSERVATORY_SITE } from './sim/environmentFieldCpu';
+import {
+  PHAROS_ECLIPSE_POS,
+  PHAROS_NODE_CENTER,
+  PHAROS_OBSERVATORY_SITE,
+} from './sim/pharosSystem';
 import { StellarLightRig } from './visual/lightRig';
 import { EnvironmentField, setActiveEnvironmentField } from './visual/environmentField';
 import { SpatialEventBus, CameraTrauma } from './visual/eventBus';
@@ -18,6 +24,8 @@ import { DrakkenAssetLoader, type LoadedDrakkenInstance } from './assets/assetLo
 import { DraxisEffectController } from './assets/draxisEffects';
 import { createSectorTeTerrainAndObservatory } from './theaters/sectorTe/terrainAndObservatory';
 import { createSectorTeLivingSky } from './theaters/sectorTe/livingSky';
+import { createPharosRubyEclipseSky } from './theaters/pharos/rubyEclipseSky';
+import { createPharosForwardNode } from './theaters/pharos/forwardNode';
 import { createFleetVisualEngine } from './combat/spacecraftFactory';
 import { MultiScaleCameraRig, type CameraModeId } from './camera/cameraRig';
 import { TacticalHud } from './ui/hud';
@@ -29,6 +37,9 @@ export class StarsilkApp {
   private readonly composer: EffectComposer;
   private readonly lensingPass: ShaderPass & { setLenses(lenses: ScreenLens[], aspect: number): void };
   private readonly bloomPass: UnrealBloomPass;
+  private readonly sunLight: THREE.DirectionalLight;
+  private readonly hemiLight: THREE.HemisphereLight;
+  private readonly rimLight: THREE.DirectionalLight;
 
   private readonly lightRig = new StellarLightRig();
   private readonly envField = new EnvironmentField(20261209, 0.28, 0.002);
@@ -39,8 +50,10 @@ export class StarsilkApp {
   private readonly vortenbrayCarrier = new THREE.Group();
   private readonly vortenbrayEffects = new DraxisEffectController();
 
-  private readonly terrain: ReturnType<typeof createSectorTeTerrainAndObservatory>;
-  private readonly sky: ReturnType<typeof createSectorTeLivingSky>;
+  private terrain: ReturnType<typeof createSectorTeTerrainAndObservatory> | null = null;
+  private sky: ReturnType<typeof createSectorTeLivingSky> | null = null;
+  private pharosSky: ReturnType<typeof createPharosRubyEclipseSky> | null = null;
+  private pharosNode: ReturnType<typeof createPharosForwardNode> | null = null;
   private readonly fleetVisual: ReturnType<typeof createFleetVisualEngine>;
   private readonly cameraRig: MultiScaleCameraRig;
   private readonly hud: TacticalHud;
@@ -50,6 +63,7 @@ export class StarsilkApp {
   private vortenbrayInstance: LoadedDrakkenInstance | null = null;
   private vortenbrayStatus = 'loading';
   private envMapRT: THREE.WebGLRenderTarget | null = null;
+  private activeTheater: TheaterId = 'sector-te';
 
   private quality: QualityPresetId = 'balanced';
   private paused = false;
@@ -99,27 +113,18 @@ export class StarsilkApp {
     this.composer.addPass(createFiniteGuardPass());
     this.composer.addPass(new OutputPass());
 
-    // Shared StellarLightRig & Three.js scene lights (restrained highlight ceiling to protect Vortenbray details)
-    this.lightRig.setStars([
-      { position: new THREE.Vector3(4200, 4800, -3600), color: new THREE.Color(0xd8ecff), radius: 420, intensity: 1.55 },
-      { position: new THREE.Vector3(-3400, 2600, 2800), color: new THREE.Color(0x69a4e8), radius: 260, intensity: 0.5 },
-    ]);
     this.lightRig.setQuality(this.quality);
-    this.envMapRT = this.lightRig.buildEnvironment(this.renderer);
-    if (this.envMapRT) this.scene.environment = this.envMapRT.texture;
 
-    const sunLight = new THREE.DirectionalLight(0xdbeeff, 1.85);
-    sunLight.position.set(4200, 4800, -3600);
-    const hemiLight = new THREE.HemisphereLight(0x6da4dd, 0x162235, 0.82);
-    const rimLight = new THREE.DirectionalLight(0xffca8a, 0.45);
-    rimLight.position.set(-2200, 1200, 3200);
-    this.scene.add(sunLight, hemiLight, rimLight);
+    this.sunLight = new THREE.DirectionalLight(0xdbeeff, 1.85);
+    this.sunLight.position.set(4200, 4800, -3600);
+    this.hemiLight = new THREE.HemisphereLight(0x6da4dd, 0x162235, 0.82);
+    this.rimLight = new THREE.DirectionalLight(0xffca8a, 0.45);
+    this.rimLight.position.set(-2200, 1200, 3200);
+    this.scene.add(this.sunLight, this.hemiLight, this.rimLight);
 
     setActiveEnvironmentField(this.envField);
     this.assetLoader = new DrakkenAssetLoader(this.lightRig);
 
-    this.terrain = createSectorTeTerrainAndObservatory(this.lightRig);
-    this.sky = createSectorTeLivingSky(this.lightRig);
     this.fleetVisual = createFleetVisualEngine(this.lightRig);
 
     this.vortenbrayCarrier.name = 'VORTENBRAY_CARRIER';
@@ -127,8 +132,6 @@ export class StarsilkApp {
     this.vortenbrayEffects.setParams(0.65, 0.9, 'inherit');
 
     this.scene.add(
-      this.sky.group,
-      this.terrain.group,
       this.fleetVisual.group,
       this.vortenbrayCarrier,
       this.vortenbrayEffects.creatureLocalGroup,
@@ -141,6 +144,7 @@ export class StarsilkApp {
     this.cameraRig.onRightOrder = (nx, ny) => this.handleRightOrder(nx, ny);
 
     this.hud = new TacticalHud(container, {
+      onTheaterChange: (t) => this.mountTheater(t),
       onCameraMode: (m) => this.cameraRig.setMode(m),
       onTogglePause: () => {
         this.paused = !this.paused;
@@ -165,6 +169,7 @@ export class StarsilkApp {
       onTestVacuumBlossom: () => this.triggerTestVacuumBlossom(),
     });
 
+    this.mountTheater('sector-te', 20261209);
     this.bindGlobalHandlers();
     this.installDebugBridge();
     void this.loadVortenbray();
@@ -265,6 +270,13 @@ export class StarsilkApp {
         return;
       }
     }
+    if (this.activeTheater === 'pharos') {
+      this.cameraRig.focusPoint(
+        new THREE.Vector3(PHAROS_NODE_CENTER.x, PHAROS_NODE_CENTER.y, PHAROS_NODE_CENTER.z),
+        new THREE.Vector3(720, 220, 1180),
+      );
+      return;
+    }
     const vb = this.sim.state.vortenbray.position;
     this.cameraRig.focusPoint(new THREE.Vector3(vb.x, vb.y, vb.z), new THREE.Vector3(560, 140, 780));
   }
@@ -325,6 +337,32 @@ export class StarsilkApp {
       this.sim.selectControlGroup(1);
     }
     const finalIds = [...this.sim.state.selectedIds];
+    if (this.activeTheater === 'pharos') {
+      let target = { x: 0, y: 1240, z: 480 };
+      if (order === 'attack') {
+        const refVessel = this.sim.state.vessels.find((v) => v.id === finalIds[0]);
+        let bestPylon = null;
+        let bestDSq = Infinity;
+        for (const v of this.sim.state.vessels) {
+          if (v.faction === 'drakken' && v.vesselClass === 'defense_platform' && v.alive) {
+            const dx = v.position.x - (refVessel?.position.x ?? 0);
+            const dy = v.position.y - (refVessel?.position.y ?? 1200);
+            const dz = v.position.z - (refVessel?.position.z ?? 600);
+            const dSq = dx * dx + dy * dy + dz * dz;
+            if (dSq < bestDSq) {
+              bestDSq = dSq;
+              bestPylon = v;
+            }
+          }
+        }
+        target = bestPylon ? { ...bestPylon.position } : { ...PHAROS_NODE_CENTER };
+      } else if (order === 'retreat') {
+        target = { x: -240, y: 1280, z: 1520 };
+      }
+      this.sim.issueOrder(finalIds, order, target);
+      return;
+    }
+
     const vb = this.sim.state.vortenbray.position;
     const target =
       order === 'attack'
@@ -338,6 +376,107 @@ export class StarsilkApp {
   private setFormationOnSelected(formation: FormationType): void {
     if (this.sim.state.selectedIds.size === 0) this.sim.selectControlGroup(1);
     this.sim.setFormation([...this.sim.state.selectedIds], formation);
+  }
+
+  public mountTheater(theater: TheaterId, seed = this.sim.state.seed): void {
+    if (this.terrain) {
+      this.scene.remove(this.terrain.group);
+      this.terrain.dispose();
+      this.terrain = null;
+    }
+    if (this.sky) {
+      this.scene.remove(this.sky.group);
+      this.sky.dispose();
+      this.sky = null;
+    }
+    if (this.pharosSky) {
+      this.scene.remove(this.pharosSky.group);
+      this.pharosSky.dispose();
+      this.pharosSky = null;
+    }
+    if (this.pharosNode) {
+      this.scene.remove(this.pharosNode.group);
+      this.pharosNode.dispose();
+      this.pharosNode = null;
+    }
+
+    this.activeTheater = theater;
+    this.sim.reset(seed, theater, this.sim.state.mode);
+    this.fleetVisual.clearDebris();
+    this.eventBus.reset();
+    this.activeFlashIntensity = 0;
+    this.activeWaveIntensity = 0;
+    this.hud.resetAftermath();
+    this.hud.setTheaterValue(theater);
+
+    if (theater === 'pharos') {
+      this.vortenbrayCarrier.visible = false;
+      this.vortenbrayEffects.creatureLocalGroup.visible = false;
+      this.vortenbrayEffects.worldSpaceGroup.visible = false;
+      this.scene.fog = new THREE.FogExp2(0x130a1e, 0.000038);
+
+      this.lightRig.setStars([
+        { position: new THREE.Vector3(-4900, 3950, -9100), color: new THREE.Color(0xff3848), radius: 1450, intensity: 1.85 },
+        { position: new THREE.Vector3(5600, 2200, 4800), color: new THREE.Color(0x6c68d8), radius: 520, intensity: 0.62 },
+        { position: new THREE.Vector3(0, 1200, -360), color: new THREE.Color(0xff8a3b), radius: 260, intensity: 0.55 },
+      ]);
+      this.lightRig.setOccluders([
+        {
+          center: new THREE.Vector3(PHAROS_ECLIPSE_POS.x, PHAROS_ECLIPSE_POS.y, PHAROS_ECLIPSE_POS.z),
+          radius: 680,
+        },
+      ]);
+
+      this.sunLight.color.setHex(0xff5260);
+      this.sunLight.intensity = 1.85;
+      this.sunLight.position.set(PHAROS_ECLIPSE_POS.x, PHAROS_ECLIPSE_POS.y, PHAROS_ECLIPSE_POS.z);
+      this.hemiLight.color.setHex(0x7c58c4);
+      this.hemiLight.groundColor.setHex(0x201028);
+      this.hemiLight.intensity = 0.95;
+      this.rimLight.color.setHex(0xffaa64);
+      this.rimLight.intensity = 0.78;
+      this.rimLight.position.set(1800, 1600, 2600);
+
+      this.pharosSky = createPharosRubyEclipseSky(this.lightRig);
+      this.pharosNode = createPharosForwardNode(this.lightRig);
+      this.pharosSky.setOverlayVisible(this.pressureOverlayVisible);
+      this.scene.add(this.pharosSky.group, this.pharosNode.group);
+      this.cameraRig.setTheater('pharos', PHAROS_OBSERVATORY_SITE);
+    } else {
+      this.vortenbrayCarrier.visible = true;
+      this.vortenbrayEffects.creatureLocalGroup.visible = true;
+      this.vortenbrayEffects.worldSpaceGroup.visible = true;
+      this.scene.fog = new THREE.FogExp2(0x101c2f, 0.000105);
+
+      this.lightRig.setStars([
+        { position: new THREE.Vector3(4200, 4800, -3600), color: new THREE.Color(0xd8ecff), radius: 420, intensity: 1.55 },
+        { position: new THREE.Vector3(-3400, 2600, 2800), color: new THREE.Color(0x69a4e8), radius: 260, intensity: 0.5 },
+      ]);
+      this.lightRig.setOccluders([]);
+
+      this.sunLight.color.setHex(0xdbeeff);
+      this.sunLight.intensity = 1.85;
+      this.sunLight.position.set(4200, 4800, -3600);
+      this.hemiLight.color.setHex(0x6da4dd);
+      this.hemiLight.groundColor.setHex(0x162235);
+      this.hemiLight.intensity = 0.82;
+      this.rimLight.color.setHex(0xffca8a);
+      this.rimLight.intensity = 0.45;
+      this.rimLight.position.set(-2200, 1200, 3200);
+
+      this.terrain = createSectorTeTerrainAndObservatory(this.lightRig);
+      this.sky = createSectorTeLivingSky(this.lightRig);
+      this.sky.setPressureOverlayVisible(this.pressureOverlayVisible);
+      this.scene.add(this.sky.group, this.terrain.group);
+      this.cameraRig.setTheater('sector-te', OBSERVATORY_SITE);
+    }
+
+    const nextEnv = this.lightRig.buildEnvironment(this.renderer, new THREE.Vector3(), this.envMapRT);
+    if (nextEnv) {
+      this.envMapRT?.dispose();
+      this.envMapRT = nextEnv;
+      this.scene.environment = nextEnv.texture;
+    }
   }
 
   public setQuality(preset: QualityPresetId): void {
@@ -357,7 +496,8 @@ export class StarsilkApp {
 
   public setOverlayVisible(visible: boolean): void {
     this.pressureOverlayVisible = visible;
-    this.sky.setPressureOverlayVisible(visible);
+    this.sky?.setPressureOverlayVisible(visible);
+    this.pharosSky?.setOverlayVisible(visible);
     this.hud.setOverlayActive(visible);
   }
 
@@ -381,7 +521,8 @@ export class StarsilkApp {
   }
 
   public restart(seed = this.sim.state.seed): void {
-    this.sim.reset(seed, 'sector-te', 'historical');
+    this.sim.reset(seed, this.activeTheater, this.sim.state.mode);
+    this.fleetVisual.clearDebris();
     this.eventBus.reset();
     this.activeFlashIntensity = 0;
     this.activeWaveIntensity = 0;
@@ -432,60 +573,66 @@ export class StarsilkApp {
       this.lightRig.setWave(this.activeWaveOrigin, 0, 0, 0x000000, 0);
     }
 
-    const vb = this.sim.state.vortenbray;
-    this.envField.setTime(this.sim.state.simTime);
-    this.envField.setSourcesWithEvents(
-      [
-        {
-          kind: 'vortex',
-          position: new THREE.Vector3(vb.position.x, vb.position.y, vb.position.z),
-          strength: 60 + vb.pressureIntensity * 50,
-          radius: vb.stormRadius,
-          axis: new THREE.Vector3(0, 1, 0),
-        },
-      ],
-      this.eventBus,
-    );
-
-    this.vortenbrayCarrier.position.set(vb.position.x, vb.position.y, vb.position.z);
-    if (this.vortenbrayInstance) {
-      if (this.vortenbrayInstance.animator.getState() !== vb.semantic) {
-        this.vortenbrayInstance.animator.selectSemantic(vb.semantic);
-      }
-      this.vortenbrayInstance.animator.update(this.paused ? 0 : rawDt * this.simSpeed);
-      this.vortenbrayEffects.update(
-        this.paused ? 0 : rawDt * this.simSpeed,
-        this.sim.state.simTime,
-        vb.semantic,
-        this.vortenbrayInstance.root,
-        62,
-      );
-    }
-
     this.cameraRig.update(rawDt);
 
-    const cloudDetail = this.quality === 'low' ? 2.0 : this.quality === 'balanced' ? 3.0 : 4.0;
-    this.terrain.update(this.sim.state.simTime, this.sim.state.scars, vb.pressureIntensity);
-    this.sky.update(this.sim.state.simTime, vb, this.sim.state.blossoms, cloudDetail, this.camera.position);
-    this.fleetVisual.update(this.sim.state, 1.0, this.camera.position);
-    this.lightRig.commitEmitters();
-
-    // Subtle atmospheric refraction lensing around active unfolding/collapsing vacuum blossoms (k < 0.8 -> no black-hole disk)
     const lenses: ScreenLens[] = [];
-    if (this.quality !== 'low') {
-      for (const b of this.sim.state.blossoms) {
-        if (b.phase !== 'inversion' && b.phase !== 'collapse') continue;
-        const visualR = Math.min(b.radius * 0.44, 112);
-        const lens = projectLens(
-          this.camera,
-          new THREE.Vector3(b.position.x, b.position.y, b.position.z),
-          visualR * 0.65,
-          0.45,
+    if (this.activeTheater === 'pharos') {
+      this.pharosSky?.update(this.sim.state.simTime, this.sim.state, this.camera.position);
+      this.pharosNode?.update(this.sim.state.simTime, this.sim.state);
+    } else {
+      const vb = this.sim.state.vortenbray;
+      this.envField.setTime(this.sim.state.simTime);
+      this.envField.setSourcesWithEvents(
+        [
+          {
+            kind: 'vortex',
+            position: new THREE.Vector3(vb.position.x, vb.position.y, vb.position.z),
+            strength: 60 + vb.pressureIntensity * 50,
+            radius: vb.stormRadius,
+            axis: new THREE.Vector3(0, 1, 0),
+          },
+        ],
+        this.eventBus,
+      );
+
+      this.vortenbrayCarrier.position.set(vb.position.x, vb.position.y, vb.position.z);
+      if (this.vortenbrayInstance) {
+        if (this.vortenbrayInstance.animator.getState() !== vb.semantic) {
+          this.vortenbrayInstance.animator.selectSemantic(vb.semantic);
+        }
+        this.vortenbrayInstance.animator.update(this.paused ? 0 : rawDt * this.simSpeed);
+        this.vortenbrayEffects.update(
+          this.paused ? 0 : rawDt * this.simSpeed,
+          this.sim.state.simTime,
+          vb.semantic,
+          this.vortenbrayInstance.root,
+          62,
         );
-        if (lens) lenses.push(lens);
-        if (lenses.length >= 4) break;
+      }
+
+      const cloudDetail = this.quality === 'low' ? 2.0 : this.quality === 'balanced' ? 3.0 : 4.0;
+      this.terrain?.update(this.sim.state.simTime, this.sim.state.scars, vb.pressureIntensity);
+      this.sky?.update(this.sim.state.simTime, vb, this.sim.state.blossoms, cloudDetail, this.camera.position);
+
+      // Subtle atmospheric refraction lensing around active unfolding/collapsing vacuum blossoms (k < 0.8 -> no black-hole disk)
+      if (this.quality !== 'low') {
+        for (const b of this.sim.state.blossoms) {
+          if (b.phase !== 'inversion' && b.phase !== 'collapse') continue;
+          const visualR = Math.min(b.radius * 0.44, 112);
+          const lens = projectLens(
+            this.camera,
+            new THREE.Vector3(b.position.x, b.position.y, b.position.z),
+            visualR * 0.65,
+            0.45,
+          );
+          if (lens) lenses.push(lens);
+          if (lenses.length >= 4) break;
+        }
       }
     }
+
+    this.fleetVisual.update(this.sim.state, 1.0, this.camera.position);
+    this.lightRig.commitEmitters();
     this.lensingPass.setLenses(lenses, this.camera.aspect);
 
     this.trauma.apply(this.camera);
@@ -685,6 +832,39 @@ export class StarsilkApp {
         this.sim.stepFixed(FIXED_DT);
       },
       restart: (seed?: number) => this.restart(seed),
+      setTheater: (theater: TheaterId, seed?: number) => this.mountTheater(theater, seed),
+      getTheater: () => this.activeTheater,
+      getMemoryInfo: () => ({
+        geometries: this.renderer.info.memory.geometries,
+        textures: this.renderer.info.memory.textures,
+        programs: this.renderer.info.programs?.length ?? 0,
+      }),
+      focusForwardNode: () => {
+        this.cameraRig.setMode('free', true);
+        this.cameraRig.focusPoint(
+          new THREE.Vector3(PHAROS_NODE_CENTER.x, PHAROS_NODE_CENTER.y, PHAROS_NODE_CENTER.z),
+          new THREE.Vector3(980, 320, 1520),
+        );
+        this.cameraRig.snapToMode('free');
+      },
+      forcePharosVictory: () => {
+        const pylons = this.sim.state.vessels.filter(
+          (v) => v.faction === 'drakken' && v.vesselClass === 'defense_platform' && v.alive,
+        );
+        for (const p of pylons.slice(0, this.sim.state.objective.hardpointsTarget)) {
+          this.sim.applyDirectCapitalDamage(p.id, 9999);
+        }
+        this.sim.stepFixed(FIXED_DT);
+      },
+      forcePharosDefeat: () => {
+        const caps = this.sim.state.vessels.filter((v) => v.vesselClass === 'capital' && v.alive);
+        for (const c of caps.slice(0, this.sim.state.objective.maxCapitalsLost)) {
+          this.sim.applyDirectCapitalDamage(c.id, 9999, 'spine');
+        }
+        for (let i = 0; i < 90; i++) {
+          this.sim.stepFixed(FIXED_DT);
+        }
+      },
       testRejectUnpackagedAsset: async (id = '000_the_egg') => {
         if (!this.catalog) return { rejected: false, message: 'catalog not loaded' };
         const entry = this.catalog.get(id);
@@ -709,8 +889,10 @@ export class StarsilkApp {
     this.vortenbrayInstance?.release();
     this.vortenbrayEffects.clearEffects();
     this.assetLoader.disposeAll();
-    this.terrain.dispose();
-    this.sky.dispose();
+    this.terrain?.dispose();
+    this.sky?.dispose();
+    this.pharosSky?.dispose();
+    this.pharosNode?.dispose();
     this.fleetVisual.dispose();
     this.envMapRT?.dispose();
     this.composer.dispose();

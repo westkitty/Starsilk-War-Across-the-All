@@ -180,9 +180,24 @@ export interface SectorTeObjectiveState {
   totalTransports: number;
   remainingTransports: number;
   maxAllowedLost: number;
+  hardpointsTotal: number;
+  hardpointsSuppressed: number;
+  hardpointsTarget: number;
+  capitalsLost: number;
+  maxCapitalsLost: number;
   elapsedTime: number;
   status: 'active' | 'victory' | 'defeat';
   outcomeNote: string;
+}
+
+export type TheaterObjectiveState = SectorTeObjectiveState;
+
+export interface PharosNodeState {
+  center: Vec3;
+  coreRadius: number;
+  ringRadii: number[];
+  eclipseDir: Vec3;
+  rubyIntensity: number;
 }
 
 export interface CommandRecord {
@@ -226,6 +241,9 @@ export interface AftermathSummary {
   survivingCapitals: number;
   evacuatedTransports: number;
   lostTransports: number;
+  hardpointsSuppressed: number;
+  hardpointsTotal: number;
+  capitalsLost: number;
   destroyedConventional: number;
   deletedByVacuum: number;
 }
@@ -243,6 +261,7 @@ export interface SimulationState {
   scars: ImpactScarState[];
   recentEvents: SimSpatialEvent[];
   vortenbray: VortenbraySimState;
+  pharosNode: PharosNodeState;
   objective: SectorTeObjectiveState;
   selectedIds: Set<number>;
   controlGroups: Map<number, number[]>;

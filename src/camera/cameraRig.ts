@@ -15,6 +15,9 @@ export class MultiScaleCameraRig {
   public mode: CameraModeId = 'observatory';
   public sensitivity = 1.0;
 
+  private activeTheater: 'sector-te' | 'pharos' | 'aureal-gate' = 'sector-te';
+  private readonly obsAnchor = new THREE.Vector3(OBSERVATORY_SITE.x, OBSERVATORY_SITE.y + 8.5, OBSERVATORY_SITE.z - 41);
+
   // Observatory look state
   private obsYaw = 0.08;
   private obsPitch = 0.25;
@@ -30,6 +33,36 @@ export class MultiScaleCameraRig {
   private readonly freePos = new THREE.Vector3(480, 1540, 1380);
   private freeYaw = 0.35;
   private freePitch = -0.06;
+
+  public setTheater(theater: 'sector-te' | 'pharos' | 'aureal-gate', obsPos?: { x: number; y: number; z: number }): void {
+    this.activeTheater = theater;
+    const site = obsPos ?? OBSERVATORY_SITE;
+    this.obsAnchor.set(site.x, site.y + 8.5, site.z - 41);
+    if (theater === 'pharos') {
+      this.obsYaw = 0.08;
+      this.obsPitch = 0.05;
+      this.obsFov = 62;
+      this.cmdTarget.set(0, 1200, -420);
+      this.cmdYaw = -0.22;
+      this.cmdPitch = 0.36;
+      this.cmdDist = 2550;
+      this.freePos.set(760, 1460, 1380);
+      this.freeYaw = 0.42;
+      this.freePitch = -0.08;
+    } else {
+      this.obsYaw = 0.08;
+      this.obsPitch = 0.25;
+      this.obsFov = 58;
+      this.cmdTarget.set(0, 1280, 120);
+      this.cmdYaw = 0.12;
+      this.cmdPitch = 0.52;
+      this.cmdDist = 2350;
+      this.freePos.set(480, 1540, 1380);
+      this.freeYaw = 0.35;
+      this.freePitch = -0.06;
+    }
+    this.snapToMode(this.mode);
+  }
   private freeSpeed = 620;
   private followTarget: THREE.Vector3 | null = null;
   private readonly followOffset = new THREE.Vector3(240, 110, 260);
@@ -63,7 +96,7 @@ export class MultiScaleCameraRig {
   }
 
   private getObservatoryPose(): { pos: THREE.Vector3; quat: THREE.Quaternion; fov: number } {
-    const pos = new THREE.Vector3(OBSERVATORY_SITE.x, OBSERVATORY_SITE.y + 8.5, OBSERVATORY_SITE.z - 41);
+    const pos = this.obsAnchor.clone();
     const euler = new THREE.Euler(this.obsPitch, this.obsYaw, 0, 'YXZ');
     const quat = new THREE.Quaternion().setFromEuler(euler);
     return { pos, quat, fov: this.obsFov };
@@ -123,8 +156,7 @@ export class MultiScaleCameraRig {
   public focusPoint(target: THREE.Vector3, offset = new THREE.Vector3(380, 160, 440)): void {
     this.followTarget = null;
     if (this.mode === 'observatory') {
-      const obsPos = new THREE.Vector3(OBSERVATORY_SITE.x, OBSERVATORY_SITE.y + 8.5, OBSERVATORY_SITE.z - 41);
-      const dir = target.clone().sub(obsPos).normalize();
+      const dir = target.clone().sub(this.obsAnchor).normalize();
       this.obsYaw = Math.atan2(-dir.x, -dir.z);
       this.obsPitch = Math.asin(THREE.MathUtils.clamp(dir.y, -0.5, 1.1));
     } else if (this.mode === 'command') {
@@ -141,18 +173,37 @@ export class MultiScaleCameraRig {
   public recenter(): void {
     this.followTarget = null;
     if (this.mode === 'observatory') {
-      this.obsYaw = 0.08;
-      this.obsPitch = 0.25;
-      this.obsFov = 58;
+      if (this.activeTheater === 'pharos') {
+        this.obsYaw = 0.08;
+        this.obsPitch = 0.05;
+        this.obsFov = 62;
+      } else {
+        this.obsYaw = 0.08;
+        this.obsPitch = 0.25;
+        this.obsFov = 58;
+      }
     } else if (this.mode === 'command') {
-      this.cmdTarget.set(0, 1280, 120);
-      this.cmdYaw = 0.12;
-      this.cmdPitch = 0.52;
-      this.cmdDist = 2350;
+      if (this.activeTheater === 'pharos') {
+        this.cmdTarget.set(0, 1200, -420);
+        this.cmdYaw = -0.22;
+        this.cmdPitch = 0.36;
+        this.cmdDist = 2550;
+      } else {
+        this.cmdTarget.set(0, 1280, 120);
+        this.cmdYaw = 0.12;
+        this.cmdPitch = 0.52;
+        this.cmdDist = 2350;
+      }
     } else {
-      this.freePos.set(480, 1540, 1380);
-      this.freeYaw = 0.35;
-      this.freePitch = -0.06;
+      if (this.activeTheater === 'pharos') {
+        this.freePos.set(760, 1460, 1380);
+        this.freeYaw = 0.42;
+        this.freePitch = -0.08;
+      } else {
+        this.freePos.set(480, 1540, 1380);
+        this.freeYaw = 0.35;
+        this.freePitch = -0.06;
+      }
     }
   }
 

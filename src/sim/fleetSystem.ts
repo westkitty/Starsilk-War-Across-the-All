@@ -11,11 +11,12 @@ import {
 } from './prng';
 import { computeFormationOffset } from './formations';
 import { sampleSectorTeAtmosphere, sectorTeTerrainHeight } from './environmentFieldCpu';
+import { PHAROS_NODE_CENTER, samplePharosEnvironment } from './pharosSystem';
 import { applyVesselDamage, createCapitalComponents } from './destructionSystem';
 import type { SpatialHashGrid } from './spatialHash';
 import type { Faction, FormationType, SimulationState, VesselClass, VesselState } from './types';
 
-function makeVessel(
+export function makeVessel(
   id: number,
   callsign: string,
   vesselClass: VesselClass,
@@ -340,33 +341,56 @@ export function stepFleetSimulation(
     c.z /= n;
   }
 
+  const isPharos = state.theater === 'pharos';
+
   // Step each autonomous vessel
   for (let i = 0; i < state.vessels.length; i++) {
     const v = state.vessels[i];
     if (!v.alive || v.evacuated) continue;
     v.prevPosition = { ...v.position };
 
-    // 1. Sample CPU atmospheric field & apply pressure hazard / drift
-    const atmo = sampleSectorTeAtmosphere(state, v.position);
-    v.pressureStress = atmo.pressure;
+    // 1. Sample theater environment field & evacuation corridor (Sector Te only)
+    let windX = 0;
+    let windY = 0;
+    let windZ = 0;
+    let repX = 0;
+    let repY = 0;
+    let repZ = 0;
+    let envPressure = 0;
 
-    // 2. Check evacuation objective corridor completion
-    if ((v.vesselClass === 'evac_liner' || v.vesselClass === 'freighter') && v.position.y >= 2560) {
-      v.evacuated = true;
-      state.objective.evacuatedCount++;
-      state.recentEvents.push({
-        id: state.nextId++,
-        kind: 'evac_escaped',
-        position: { ...v.position },
-        energy: 0.45,
-        radius: 220,
-        time: state.simTime,
-      });
-      continue;
+    if (!isPharos) {
+      const atmo = sampleSectorTeAtmosphere(state, v.position);
+      v.pressureStress = atmo.pressure;
+      envPressure = atmo.pressure;
+      windX = atmo.wind.x * 0.42;
+      windY = atmo.wind.y * 0.42;
+      windZ = atmo.wind.z * 0.42;
+
+      // Check evacuation objective corridor completion
+      if ((v.vesselClass === 'evac_liner' || v.vesselClass === 'freighter') && v.position.y >= 2560) {
+        v.evacuated = true;
+        state.objective.evacuatedCount++;
+        state.recentEvents.push({
+          id: state.nextId++,
+          kind: 'evac_escaped',
+          position: { ...v.position },
+          energy: 0.45,
+          radius: 220,
+          time: state.simTime,
+        });
+        continue;
+      }
+    } else {
+      const phEnv = samplePharosEnvironment(state, v.position);
+      v.pressureStress = phEnv.rubyExposure;
+      envPressure = phEnv.rubyExposure;
+      repX = phEnv.repulsion.x;
+      repY = phEnv.repulsion.y;
+      repZ = phEnv.repulsion.z;
     }
 
     // 3. Determine operational capabilities (e.g. capital component damage)
-    let speedMul = 1 - atmo.pressure * 0.32;
+    let speedMul = isPharos ? 1 - envPressure * 0.14 : 1 - envPressure * 0.32;
     let rangeMul = 1.0;
     let cdMul = 1.0;
     let engineSpin = 0;
@@ -390,7 +414,7 @@ export function stepFleetSimulation(
     if (v.destructionStage === 'fracture') {
       // Failing capital ship drifts and spins uncontrollably while awaiting structural separation
       v.position.x += v.velocity.x * dt;
-      v.position.y += (v.velocity.y - 18) * dt;
+      v.position.y += (v.velocity.y - (isPharos ? 0 : 18)) * dt;
       v.position.z += v.velocity.z * dt;
       continue;
     }
@@ -398,9 +422,9 @@ export function stepFleetSimulation(
     // 4. Local SpatialHashGrid query strictly for neighbor boid separation (150m radius -> <= 2x2x2 cells)
     grid.queryRadius(v.position.x, v.position.y, v.position.z, 150, queryScratch);
 
-    let sepX = 0;
-    let sepY = 0;
-    let sepZ = 0;
+    let sepX = repX;
+    let sepY = repY;
+    let sepZ = repZ;
 
     for (let k = 0; k < queryScratch.length; k++) {
       const idx = queryScratch[k];
@@ -433,7 +457,7 @@ export function stepFleetSimulation(
       const d = dist3(v.position, currentTarget.position);
       if (d <= searchR * 1.15) {
         bestTarget = currentTarget;
-        bestDistSq = d * d;
+        bestDistSq = isPharos && currentTarget.vesselClass === 'defense_platform' ? d * d * 0.72 : d * d;
       }
     }
 
@@ -447,18 +471,19 @@ export function stepFleetSimulation(
         const dy = v.position.y - other.position.y;
         const dz = v.position.z - other.position.z;
         const dSq = dx * dx + dy * dy + dz * dz;
-        if (dSq < searchRSq && dSq < bestDistSq) {
-          bestDistSq = dSq;
+        const effDistSq = isPharos && other.vesselClass === 'defense_platform' ? dSq * 0.72 : dSq;
+        if (dSq < searchRSq && effDistSq < bestDistSq) {
+          bestDistSq = effDistSq;
           bestTarget = other;
         }
       }
     }
 
-    // Urgent vacuum-blossom telegraph evasion steering (unless vessel is explicitly holding position)
+    // Urgent vacuum-blossom telegraph evasion steering (Sector Te only, unless explicitly holding position)
     let evadeX = 0;
     let evadeY = 0;
     let evadeZ = 0;
-    if (v.faction !== 'drakken' && v.vesselClass !== 'defense_platform' && v.order !== 'hold') {
+    if (!isPharos && v.faction !== 'drakken' && v.vesselClass !== 'defense_platform' && v.order !== 'hold') {
       for (let bIdx = 0; bIdx < state.blossoms.length; bIdx++) {
         const b = state.blossoms[bIdx];
         if (b.phase !== 'telegraph' && b.phase !== 'inversion') continue;
@@ -478,7 +503,7 @@ export function stepFleetSimulation(
       }
     }
 
-    // Avoid large falling capital-ship debris chunks
+    // Avoid large falling/drifting capital-ship debris chunks
     for (let cIdx = 0; cIdx < state.chunks.length; cIdx++) {
       const ch = state.chunks[cIdx];
       if (ch.impacted) continue;
@@ -503,34 +528,54 @@ export function stepFleetSimulation(
     const grpCount = groupCounts.get(v.groupId) ?? 1;
 
     if (v.faction === 'drakken') {
-      // Coordinated Drakken tactical split: half raid elevated evacuation lanes, half screen Vortenbray
-      const isRaider = v.formationSlot % 2 === 0;
-      if (isRaider && escortTargets.length > 0) {
-        const prey = escortTargets[Math.floor(v.formationSlot / 2) % escortTargets.length];
-        const raidAng = state.simTime * 0.32 + v.formationSlot * 0.7;
-        const raidOffset = {
-          x: Math.cos(raidAng) * 280,
-          y: Math.sin(raidAng * 1.2) * 90,
-          z: Math.sin(raidAng) * 280,
+      if (v.vesselClass === 'defense_platform') {
+        goal = v.position;
+      } else if (isPharos) {
+        // Unlabeled Pharos Node Defense Craft orbit the concentric rings and execute coordinated counter-sorties
+        const ringAng = state.simTime * 0.28 + v.formationSlot * 0.42;
+        const ringR = 540 + (v.formationSlot % 3) * 180;
+        const patrolPt: Vec3 = {
+          x: PHAROS_NODE_CENTER.x + Math.cos(ringAng) * ringR,
+          y: PHAROS_NODE_CENTER.y + Math.sin(ringAng) * ringR,
+          z: PHAROS_NODE_CENTER.z + Math.sin(ringAng * 1.3 + v.formationSlot) * 260,
         };
+        const isInterceptorSortie = v.formationSlot % 2 === 1;
         goal =
-          bestTarget && dist3(v.position, bestTarget.position) < 820
+          isInterceptorSortie && bestTarget && dist3(v.position, PHAROS_NODE_CENTER) < 1350
             ? bestTarget.position
-            : add3(prey.position, raidOffset);
+            : patrolPt;
       } else {
-        const orbAng = state.simTime * 0.22 + v.formationSlot * 0.45;
-        const orbR = 460 + (v.formationSlot % 4) * 230;
-        const baseAnchor = {
-          x: state.vortenbray.position.x + Math.cos(orbAng) * orbR,
-          y: clamp(state.vortenbray.position.y + Math.sin(orbAng * 1.4) * 220, 920, 2150),
-          z: state.vortenbray.position.z + Math.sin(orbAng) * orbR,
-        };
-        goal = bestTarget && dist3(v.position, bestTarget.position) < 900 ? bestTarget.position : baseAnchor;
+        // Coordinated Sector Te Drakken tactical split: half raid elevated evacuation lanes, half screen Vortenbray
+        const isRaider = v.formationSlot % 2 === 0;
+        if (isRaider && escortTargets.length > 0) {
+          const prey = escortTargets[Math.floor(v.formationSlot / 2) % escortTargets.length];
+          const raidAng = state.simTime * 0.32 + v.formationSlot * 0.7;
+          const raidOffset = {
+            x: Math.cos(raidAng) * 280,
+            y: Math.sin(raidAng * 1.2) * 90,
+            z: Math.sin(raidAng) * 280,
+          };
+          goal =
+            bestTarget && dist3(v.position, bestTarget.position) < 820
+              ? bestTarget.position
+              : add3(prey.position, raidOffset);
+        } else {
+          const orbAng = state.simTime * 0.22 + v.formationSlot * 0.45;
+          const orbR = 460 + (v.formationSlot % 4) * 230;
+          const baseAnchor = {
+            x: state.vortenbray.position.x + Math.cos(orbAng) * orbR,
+            y: clamp(state.vortenbray.position.y + Math.sin(orbAng * 1.4) * 220, 920, 2150),
+            z: state.vortenbray.position.z + Math.sin(orbAng) * orbR,
+          };
+          goal = bestTarget && dist3(v.position, bestTarget.position) < 900 ? bestTarget.position : baseAnchor;
+        }
       }
     } else if (v.order === 'hold') {
       goal = v.position;
     } else if (v.order === 'retreat') {
-      goal = { x: v.position.x * 0.85, y: 2680, z: Math.max(900, v.position.z + 400) };
+      goal = isPharos
+        ? { x: -320, y: 1380, z: 2250 }
+        : { x: v.position.x * 0.85, y: 2680, z: Math.max(900, v.position.z + 400) };
     } else if (v.order === 'escort') {
       const targetUnit =
         v.orderTargetId !== null
@@ -542,7 +587,6 @@ export function stepFleetSimulation(
       const offset = computeFormationOffset('escort', v.formationSlot, Math.min(grpCount, 12), v.heading, 78);
       const escortPos = add3(anchor, offset);
 
-      // Counter-screen hostile Drakken threatening within 760m of the escorted transport
       let threatIntercept: VesselState | null = null;
       let threatDistSq = 760 * 760;
       for (let h = 0; h < drakkenIndices.length; h++) {
@@ -597,7 +641,7 @@ export function stepFleetSimulation(
       goal = add3(v.orderTarget, offset);
     }
 
-    // 6. Steering acceleration + atmospheric drift integration
+    // 6. Steering acceleration + environmental drift integration
     if (v.vesselClass !== 'defense_platform') {
       const toGoal = sub3(goal, v.position);
       const distGoal = len3(toGoal);
@@ -610,10 +654,9 @@ export function stepFleetSimulation(
         desiredVel = scale3(dir, v.maxSpeed * speedMul * approachFactor);
       }
 
-      // Add boid separation, vacuum-blossom evasion, & atmospheric wind perturbation
-      const steerX = clamp(desiredVel.x - v.velocity.x + sepX + evadeX + atmo.wind.x * 0.42, -v.maxAccel, v.maxAccel);
-      const steerY = clamp(desiredVel.y - v.velocity.y + sepY + evadeY + atmo.wind.y * 0.42, -v.maxAccel, v.maxAccel);
-      const steerZ = clamp(desiredVel.z - v.velocity.z + sepZ + evadeZ + atmo.wind.z * 0.42, -v.maxAccel, v.maxAccel);
+      const steerX = clamp(desiredVel.x - v.velocity.x + sepX + evadeX + windX, -v.maxAccel, v.maxAccel);
+      const steerY = clamp(desiredVel.y - v.velocity.y + sepY + evadeY + windY, -v.maxAccel, v.maxAccel);
+      const steerZ = clamp(desiredVel.z - v.velocity.z + sepZ + evadeZ + windZ, -v.maxAccel, v.maxAccel);
 
       v.velocity.x += steerX * dt;
       v.velocity.y += steerY * dt;
@@ -629,8 +672,8 @@ export function stepFleetSimulation(
       v.position.y += v.velocity.y * dt;
       v.position.z += v.velocity.z * dt;
 
-      // Terrain clearance safety floor (only query heightfield below max alpine elevation + clearance)
-      if (v.position.y < 1310) {
+      // Terrain clearance safety floor (Sector Te only)
+      if (!isPharos && v.position.y < 1310) {
         const floorY = sectorTeTerrainHeight(v.position.x, v.position.z) + 55;
         if (v.position.y < floorY) {
           v.position.y = floorY;
@@ -646,7 +689,7 @@ export function stepFleetSimulation(
           z: v.heading.z + (targetHeading.z - v.heading.z) * clamp(dt * 3.5, 0, 1),
         });
       }
-      v.roll = clamp(engineSpin + atmo.pressure * 0.25 * Math.sin(state.simTime * 2 + v.id), -0.65, 0.65);
+      v.roll = clamp(engineSpin + v.pressureStress * 0.25 * Math.sin(state.simTime * 2 + v.id), -0.65, 0.65);
     }
 
     // 7. Combat firing (only while alive and not in fracture)
@@ -660,6 +703,26 @@ export function stepFleetSimulation(
           applyVesselDamage(state, bestTarget, v.weaponDamage, rng);
 
           if (state.beams.length < 72) {
+            const beamCol =
+              v.faction === 'drakken'
+                ? isPharos
+                  ? 0xff4b5c
+                  : 0x69d2ff
+                : v.vesselClass === 'capital'
+                  ? isPharos
+                    ? 0xffb65c
+                    : 0xff9a44
+                  : 0x73c2ff;
+            const beamW =
+              isPharos && v.vesselClass === 'defense_platform'
+                ? 5.5
+                : v.vesselClass === 'capital'
+                  ? 6.5
+                  : v.vesselClass === 'line'
+                    ? 3.2
+                    : v.faction === 'drakken'
+                      ? 2.8
+                      : 1.7;
             state.beams.push({
               id: state.nextId++,
               sourceId: v.id,
@@ -667,17 +730,12 @@ export function stepFleetSimulation(
               from: { ...v.position },
               to: { ...bestTarget.position },
               age: 0,
-              duration: v.vesselClass === 'capital' ? 0.32 : 0.18,
-              colorHex:
-                v.faction === 'drakken'
-                  ? 0x69d2ff
-                  : v.vesselClass === 'capital'
-                    ? 0xff9a44
-                    : 0x73c2ff,
-              width: v.vesselClass === 'capital' ? 6.5 : v.vesselClass === 'line' ? 3.2 : 1.7,
+              duration: v.vesselClass === 'capital' || (isPharos && v.vesselClass === 'defense_platform') ? 0.32 : 0.18,
+              colorHex: beamCol,
+              width: beamW,
             });
           }
-          if (v.vesselClass === 'capital' || bestTarget.vesselClass === 'capital') {
+          if (v.vesselClass === 'capital' || bestTarget.vesselClass === 'capital' || bestTarget.vesselClass === 'defense_platform') {
             state.recentEvents.push({
               id: state.nextId++,
               kind: 'beam_hit',

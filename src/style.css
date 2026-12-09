@@ -391,6 +391,11 @@ button.hud-btn.active {
     padding: 3px 6px;
     font-size: 10px;
   }
+  select.hud-select {
+    max-width: 175px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .hud-objective {
     align-self: stretch;
     width: auto;

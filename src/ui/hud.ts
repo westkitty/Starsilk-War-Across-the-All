@@ -5,11 +5,13 @@ import type {
   OrderType,
   SimulationState,
   TelemetrySnapshot,
+  TheaterId,
 } from '../sim/types';
 import type { CameraModeId, CameraSelectionBox } from '../camera/cameraRig';
 import type { QualityPresetId } from '../visual/renderBudget';
 
 export interface HudCallbacks {
+  onTheaterChange: (theater: TheaterId) => void;
   onCameraMode: (mode: CameraModeId) => void;
   onTogglePause: () => void;
   onSpeed: (mult: number) => void;
@@ -35,10 +37,14 @@ export class TacticalHud {
   private readonly selStatusEl: HTMLSpanElement;
   private readonly diagBodyEl: HTMLDivElement;
   private readonly adaptiveBtn: HTMLButtonElement;
+  private readonly theaterSel: HTMLSelectElement;
+  private readonly theaterPillEl: HTMLSpanElement;
   private readonly camBtns = new Map<CameraModeId, HTMLButtonElement>();
   private readonly pauseBtn: HTMLButtonElement;
   private readonly overlayBtn: HTMLButtonElement;
   private readonly qualitySel: HTMLSelectElement;
+  private g5Btn!: HTMLButtonElement;
+  private blosBtn!: HTMLButtonElement;
 
   private hudHidden = false;
   private diagOpen = false;
@@ -71,7 +77,33 @@ export class TacticalHud {
 
     const leftStrip = document.createElement('div');
     leftStrip.className = 'hud-strip';
-    leftStrip.innerHTML = `<span class="brand-title">STARSILK: WAR ACROSS THE ALL</span><span class="dev-pill">M3 SECTOR TE BUILD</span><span class="theater-pill">Sector Te · Undated Incident</span>`;
+
+    const brandSpan = document.createElement('span');
+    brandSpan.className = 'brand-title';
+    brandSpan.textContent = 'STARSILK: WAR ACROSS THE ALL';
+    const devPill = document.createElement('span');
+    devPill.className = 'dev-pill';
+    devPill.textContent = 'M4 MULTI-THEATER BUILD';
+
+    this.theaterSel = document.createElement('select');
+    this.theaterSel.className = 'hud-select';
+    this.theaterSel.setAttribute('aria-label', 'Active historical theater');
+    for (const [val, label] of [
+      ['sector-te', 'Sector Te (Undated)'],
+      ['pharos', 'Pharos (Year 121)'],
+    ] as const) {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = label;
+      this.theaterSel.appendChild(opt);
+    }
+    this.theaterSel.onchange = () => cb.onTheaterChange(this.theaterSel.value as TheaterId);
+
+    this.theaterPillEl = document.createElement('span');
+    this.theaterPillEl.className = 'theater-pill';
+    this.theaterPillEl.textContent = 'Sector Te · Undated Incident';
+
+    leftStrip.append(brandSpan, devPill, this.theaterSel, this.theaterPillEl);
 
     const rightStrip = document.createElement('div');
     rightStrip.className = 'hud-strip';
@@ -190,6 +222,7 @@ export class TacticalHud {
       b.className = 'hud-btn';
       b.textContent = slot === 5 ? 'G5 Evac' : `G${slot}`;
       b.onclick = () => cb.onSelectGroup(slot);
+      if (slot === 5) this.g5Btn = b;
       grpRow.appendChild(b);
     }
     this.selStatusEl = document.createElement('span');
@@ -243,15 +276,15 @@ export class TacticalHud {
     fracBtn.className = 'hud-btn';
     fracBtn.textContent = 'Fracture Capital';
     fracBtn.onclick = () => cb.onTestCapitalFracture();
-    const blosBtn = document.createElement('button');
-    blosBtn.className = 'hud-btn';
-    blosBtn.textContent = 'Spawn Blossom';
-    blosBtn.onclick = () => cb.onTestVacuumBlossom();
+    this.blosBtn = document.createElement('button');
+    this.blosBtn.className = 'hud-btn';
+    this.blosBtn.textContent = 'Spawn Blossom';
+    this.blosBtn.onclick = () => cb.onTestVacuumBlossom();
     this.adaptiveBtn = document.createElement('button');
     this.adaptiveBtn.className = 'hud-btn';
     this.adaptiveBtn.textContent = 'Adaptive: Off';
     this.adaptiveBtn.onclick = () => cb.onToggleAdaptive();
-    diagBtns.append(fracBtn, blosBtn, this.adaptiveBtn);
+    diagBtns.append(fracBtn, this.blosBtn, this.adaptiveBtn);
     this.diagEl.appendChild(diagBtns);
     this.root.appendChild(this.diagEl);
 
@@ -291,6 +324,15 @@ export class TacticalHud {
 
   public setOverlayActive(active: boolean): void {
     this.overlayBtn.classList.toggle('active', active);
+  }
+
+  public setTheaterValue(theater: TheaterId): void {
+    this.theaterSel.value = theater;
+    this.theaterPillEl.textContent =
+      theater === 'pharos' ? 'Pharos · Year 121 · Ruby Eclipse' : 'Sector Te · Undated Incident';
+    this.overlayBtn.textContent = theater === 'pharos' ? 'Vectors (P)' : 'Pressure (P)';
+    this.g5Btn.textContent = theater === 'pharos' ? 'G5 Reserve' : 'G5 Evac';
+    this.blosBtn.style.display = theater === 'pharos' ? 'none' : '';
   }
 
   public setQualityValue(preset: QualityPresetId): void {
@@ -368,19 +410,38 @@ export class TacticalHud {
     }
 
     const vbPhase = sim.vortenbray.semantic.toUpperCase();
-    this.objEl.innerHTML = `
-      <div class="obj-grid">
-        <div class="obj-row"><span>Evacuation Corridor</span><span class="obj-val">${sim.objective.evacuatedCount} / ${sim.objective.evacTarget}</span></div>
-        <div class="obj-row"><span>Transports Lost</span><span class="obj-val" style="color:${sim.objective.lostTransports > 5 ? '#ff6b57' : '#ffbe5c'}">${sim.objective.lostTransports} / ${sim.objective.maxAllowedLost}</span></div>
-        <div class="obj-row"><span>Active Sim Vessels</span><span class="obj-val">${tel.activeSimulatedVessels}</span></div>
-        <div class="obj-row"><span>Vacuum Deleted / Debris</span><span class="obj-val">${tel.deletedByVacuum} / ${tel.activeDebrisChunks}</span></div>
-        <div class="obj-row"><span>Vortenbray State</span><span class="obj-val">${vbPhase}</span></div>
-      </div>
-      ${capStripHtml}
-      <div class="obj-note">${sim.objective.outcomeNote}</div>
-    `;
+    if (sim.theater === 'pharos') {
+      const capLossColor = sim.objective.capitalsLost >= 3 ? '#ff6b57' : '#ffbe5c';
+      this.objEl.innerHTML = `
+        <div class="obj-grid">
+          <div class="obj-row"><span>Node Hardpoints</span><span class="obj-val">${sim.objective.hardpointsSuppressed} / ${sim.objective.hardpointsTarget}</span></div>
+          <div class="obj-row"><span>Capitals Lost</span><span class="obj-val" style="color:${capLossColor}">${sim.objective.capitalsLost} / ${sim.objective.maxCapitalsLost}</span></div>
+          <div class="obj-row"><span>Active Sim Vessels</span><span class="obj-val">${tel.activeSimulatedVessels}</span></div>
+          <div class="obj-row"><span>Zero-G Debris</span><span class="obj-val">${tel.activeDebrisChunks}</span></div>
+          <div class="obj-row"><span>Theater Era</span><span class="obj-val">Year 121</span></div>
+        </div>
+        ${capStripHtml}
+        <div class="obj-note">${sim.objective.outcomeNote}</div>
+      `;
+    } else {
+      this.objEl.innerHTML = `
+        <div class="obj-grid">
+          <div class="obj-row"><span>Evacuation Corridor</span><span class="obj-val">${sim.objective.evacuatedCount} / ${sim.objective.evacTarget}</span></div>
+          <div class="obj-row"><span>Transports Lost</span><span class="obj-val" style="color:${sim.objective.lostTransports > 5 ? '#ff6b57' : '#ffbe5c'}">${sim.objective.lostTransports} / ${sim.objective.maxAllowedLost}</span></div>
+          <div class="obj-row"><span>Active Sim Vessels</span><span class="obj-val">${tel.activeSimulatedVessels}</span></div>
+          <div class="obj-row"><span>Vacuum Deleted / Debris</span><span class="obj-val">${tel.deletedByVacuum} / ${tel.activeDebrisChunks}</span></div>
+          <div class="obj-row"><span>Vortenbray State</span><span class="obj-val">${vbPhase}</span></div>
+        </div>
+        ${capStripHtml}
+        <div class="obj-note">${sim.objective.outcomeNote}</div>
+      `;
+    }
 
     if (this.diagOpen) {
+      const diagTheaterRow =
+        sim.theater === 'pharos'
+          ? `<span>Forward Node</span><span>Active · Year 121</span>`
+          : `<span>Vortenbray</span><span>${renderStats.vortenbrayStatus}</span>`;
       this.diagBodyEl.innerHTML = `
         <span>FPS</span><span>${renderStats.fps.toFixed(1)}</span>
         <span>Frame p50 / p95</span><span>${renderStats.p50Ms} / ${renderStats.p95Ms} ms</span>
@@ -388,7 +449,7 @@ export class TacticalHud {
         <span>Triangles</span><span>${renderStats.triangles.toLocaleString()}</span>
         <span>Sim Time</span><span>${sim.simTime.toFixed(1)}s</span>
         <span>Seed</span><span>${sim.seed}</span>
-        <span>Vortenbray</span><span>${renderStats.vortenbrayStatus}</span>
+        ${diagTheaterRow}
       `;
     }
 
@@ -413,12 +474,19 @@ export class TacticalHud {
 
     if (sim.objective.status !== 'active' && !this.aftermathDismissed) {
       this.aftermathEl.classList.add('open');
-      this.aftermathEl.innerHTML = `
-        <div class="aftermath-title ${aftermath.localResult}">
-          LOCAL TACTICAL RESULT: ${aftermath.localResult.toUpperCase()}
-        </div>
-        <div style="font-size:12px;">${aftermath.localReason}</div>
-        <div class="aftermath-stats">
+      const statsHtml =
+        aftermath.theater === 'pharos'
+          ? `
+          <span>Hardpoints Suppressed</span><strong>${aftermath.hardpointsSuppressed} / ${aftermath.hardpointsTotal}</strong>
+          <span>Capitals Lost</span><strong>${aftermath.capitalsLost}</strong>
+          <span>Surviving Vessels</span><strong>${aftermath.survivingVessels} / ${aftermath.totalInitialVessels}</strong>
+          <span>Surviving Capitals</span><strong>${aftermath.survivingCapitals}</strong>
+          <span>Conventional Destroyed</span><strong>${aftermath.destroyedConventional}</strong>
+          <span>Zero-G Debris Sections</span><strong>${tel.activeDebrisChunks}</strong>
+          <span>Elapsed Time</span><strong>${aftermath.elapsedSeconds.toFixed(1)}s</strong>
+          <span>Historical Era</span><strong>${aftermath.historicalDateLabel}</strong>
+        `
+          : `
           <span>Evacuated Transports</span><strong>${aftermath.evacuatedTransports}</strong>
           <span>Transports Lost</span><strong>${aftermath.lostTransports}</strong>
           <span>Surviving Vessels</span><strong>${aftermath.survivingVessels} / ${aftermath.totalInitialVessels}</strong>
@@ -427,6 +495,14 @@ export class TacticalHud {
           <span>Vacuum Deleted</span><strong>${aftermath.deletedByVacuum}</strong>
           <span>Elapsed Time</span><strong>${aftermath.elapsedSeconds.toFixed(1)}s</strong>
           <span>Classification</span><strong>${aftermath.historicalDateLabel}</strong>
+        `;
+      this.aftermathEl.innerHTML = `
+        <div class="aftermath-title ${aftermath.localResult}">
+          LOCAL TACTICAL RESULT: ${aftermath.localResult.toUpperCase()}
+        </div>
+        <div style="font-size:12px;">${aftermath.localReason}</div>
+        <div class="aftermath-stats">
+          ${statsHtml}
         </div>
         <div class="aftermath-history">${aftermath.historicalBoundaryNote}</div>
         <div class="cmd-row">

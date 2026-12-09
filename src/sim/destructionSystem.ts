@@ -101,6 +101,19 @@ export function applyVesselDamage(
     if (vessel.vesselClass === 'evac_liner' || vessel.vesselClass === 'freighter') {
       state.objective.lostTransports++;
     }
+    if (state.theater === 'pharos' && vessel.vesselClass === 'defense_platform' && vessel.faction === 'drakken') {
+      state.objective.hardpointsSuppressed++;
+      spawnChunksForVessel(state, vessel, ['spine_aft', 'citadel'], rng, 0.95);
+      state.recentEvents.push({
+        id: state.nextId++,
+        kind: 'capital_fracture',
+        position: { ...vessel.position },
+        energy: 1.35,
+        radius: 580,
+        time: state.simTime,
+      });
+      return;
+    }
     // Larger frigates/liners detach 2 major hull chunks; tiny interceptors break up quickly as 1 small chunk
     const parts: ChunkPartKind[] =
       vessel.vesselClass === 'line' || vessel.vesselClass === 'evac_liner' || vessel.vesselClass === 'freighter'
@@ -142,6 +155,7 @@ function spawnChunksForVessel(
 
     const kickSpeed = rng.range(18, 42);
     const dirLen = Math.max(1, Math.hypot(off.x, off.y + 4, off.z));
+    const isOrbital = state.theater !== 'sector-te';
     const chunk: DebrisChunkState = {
       id: state.nextId++,
       parentVesselId: vessel.id,
@@ -151,7 +165,7 @@ function spawnChunksForVessel(
       prevPosition: { ...worldPos },
       velocity: {
         x: vessel.velocity.x + (off.x / dirLen) * kickSpeed + rng.range(-10, 10),
-        y: vessel.velocity.y + rng.range(-12, 6),
+        y: vessel.velocity.y + rng.range(-12, isOrbital ? 12 : 6),
         z: vessel.velocity.z + (off.z / dirLen) * kickSpeed + rng.range(-10, 10),
       },
       rotation: { x: rng.range(-0.2, 0.2), y: Math.atan2(vessel.heading.x, vessel.heading.z), z: vessel.roll },
@@ -162,10 +176,10 @@ function spawnChunksForVessel(
       },
       scale: baseScale,
       heat: vessel.vesselClass === 'capital' ? 0.68 : 0.45,
-      smokeIntensity: 0.9,
+      smokeIntensity: isOrbital ? 0.0 : 0.9,
       age: 0,
-      maxAge: vessel.vesselClass === 'capital' ? 38 : 16,
-      inAtmosphere: worldPos.y < 2350,
+      maxAge: vessel.vesselClass === 'capital' ? (isOrbital ? 46 : 38) : 16,
+      inAtmosphere: state.theater === 'sector-te' && worldPos.y < 2350,
       impacted: false,
       cloudBurstCooldown: 0,
     };
@@ -189,6 +203,9 @@ export function stepDestructionAndDebris(
       vessel.destructionStage = 'separated';
       vessel.deletionCause = 'conventional';
       state.destroyedConventional++;
+      if (state.theater === 'pharos' && vessel.faction === 'administration') {
+        state.objective.capitalsLost++;
+      }
       spawnChunksForVessel(
         state,
         vessel,
@@ -220,7 +237,7 @@ export function stepDestructionAndDebris(
     }
 
     if (!c.impacted) {
-      const inAtmo = c.position.y < 2350;
+      const inAtmo = state.theater === 'sector-te' && c.position.y < 2350;
       c.inAtmosphere = inAtmo;
       if (inAtmo) {
         const altDensity = clamp(1 - (c.position.y - 200) / 2200, 0.08, 1.0);
@@ -253,9 +270,10 @@ export function stepDestructionAndDebris(
           });
         }
       } else {
-        // Above atmosphere: inertial drift with gradual cooling
+        // Above atmosphere or orbital theater: inertial drift with gradual cooling
         c.heat = Math.max(0.05, c.heat - 0.12 * dt);
-        c.smokeIntensity = Math.max(0.1, c.smokeIntensity - 0.15 * dt);
+        c.smokeIntensity =
+          state.theater === 'sector-te' ? Math.max(0.1, c.smokeIntensity - 0.15 * dt) : 0;
       }
 
       c.position.x += c.velocity.x * dt;

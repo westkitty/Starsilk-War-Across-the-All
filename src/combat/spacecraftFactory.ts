@@ -325,6 +325,7 @@ interface ActiveDebrisVisual {
 export interface FleetVisualEngine {
   group: THREE.Group;
   update(state: SimulationState, alpha: number, cameraPos?: THREE.Vector3): void;
+  clearDebris(): void;
   dispose(): void;
 }
 
@@ -807,7 +808,7 @@ export function createFleetVisualEngine(lightRig: StellarLightRig): FleetVisualE
             if (nFreight < 32) freightInst.setMatrixAt(nFreight++, dummy.matrix);
             break;
           case 'defense_platform':
-            if (nPlat < 16) platInst.setMatrixAt(nPlat++, dummy.matrix);
+            if (v.faction !== 'drakken' && nPlat < 16) platInst.setMatrixAt(nPlat++, dummy.matrix);
             break;
           case 'drakken_skirmisher':
             if (nDrk < 64) drkInst.setMatrixAt(nDrk++, dummy.matrix);
@@ -995,6 +996,28 @@ export function createFleetVisualEngine(lightRig: StellarLightRig): FleetVisualE
               sparkInst.setMatrixAt(nSpark++, dummy.matrix);
             }
           }
+        } else if (!c.impacted && c.scale >= 1.0 && c.heat > 0.25) {
+          // Zero-gravity tumbling ember sparks along fractured orbital drift wake
+          const vLen = Math.hypot(c.velocity.x, c.velocity.y, c.velocity.z) || 1;
+          const tdx = -c.velocity.x / vLen;
+          const tdy = -c.velocity.y / vLen;
+          const tdz = -c.velocity.z / vLen;
+          for (let sp = 0; sp < 5 && nSpark < 180; sp++) {
+            const phase = (state.simTime * 1.45 + hash01(c.id * 137 + sp * 43)) % 1.0;
+            const sDist = (18 + phase * 105) * c.scale;
+            puffPos.set(
+              vis.group.position.x + tdx * sDist + (hash01(c.id * 23 + sp * 11) - 0.5) * 48 * c.scale,
+              vis.group.position.y + tdy * sDist + (hash01(c.id * 31 + sp * 13) - 0.5) * 46 * c.scale,
+              vis.group.position.z + tdz * sDist + (hash01(c.id * 41 + sp * 17) - 0.5) * 48 * c.scale,
+            );
+            dummy.position.copy(puffPos);
+            dummy.up.copy(upVec);
+            dummy.lookAt(puffPos.x + tdx, puffPos.y + tdy, puffPos.z + tdz);
+            const spScale = (1.05 - phase * 0.65) * c.scale;
+            dummy.scale.setScalar(Math.max(0.24, spScale));
+            dummy.updateMatrix();
+            sparkInst.setMatrixAt(nSpark++, dummy.matrix);
+          }
         }
 
         // Dynamic localized emitter (capped at 3 hot capital sections per frame so surrounding clouds blaze without sky washout)
@@ -1045,6 +1068,20 @@ export function createFleetVisualEngine(lightRig: StellarLightRig): FleetVisualE
       if (smokeInst.instanceColor) smokeInst.instanceColor.needsUpdate = true;
 
       sparkInst.count = nSpark;
+      sparkInst.instanceMatrix.needsUpdate = true;
+    },
+    clearDebris() {
+      for (const vis of activeDebris.values()) {
+        group.remove(vis.group);
+        vis.material.dispose();
+        vis.coreMat?.dispose();
+      }
+      activeDebris.clear();
+      reentryInst.count = 0;
+      reentryInst.instanceMatrix.needsUpdate = true;
+      smokeInst.count = 0;
+      smokeInst.instanceMatrix.needsUpdate = true;
+      sparkInst.count = 0;
       sparkInst.instanceMatrix.needsUpdate = true;
     },
     dispose() {

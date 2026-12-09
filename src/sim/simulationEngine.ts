@@ -4,8 +4,13 @@ import {
   spawnVacuumBlossom,
   stepVortenbrayAndBlossoms,
 } from './environmentFieldCpu';
+import {
+  PHAROS_ECLIPSE_DIR,
+  PHAROS_NODE_CENTER,
+  populatePharosFleet,
+} from './pharosSystem';
 import { applyVesselDamage, stepDestructionAndDebris } from './destructionSystem';
-import { populateSectorTeFleet, stepFleetSimulation } from './fleetSystem';
+import { makeVessel, populateSectorTeFleet, stepFleetSimulation } from './fleetSystem';
 import type {
   AftermathSummary,
   CapitalComponentId,
@@ -35,12 +40,21 @@ export class SimulationEngine {
   ) {
     this.rng = new SeededRng(seed);
     this.state = this.createInitialState(seed, theater, mode);
-    populateSectorTeFleet(this.state, this.rng);
-    // Seed an opening vacuum blossom telegraph so the atmospheric threat is legible early
-    spawnVacuumBlossom(this.state, { x: 260, y: 1520, z: 220 }, 260, 7.4);
+    this.populateTheater();
+  }
+
+  private populateTheater(): void {
+    if (this.state.theater === 'pharos') {
+      populatePharosFleet(this.state, this.rng, makeVessel);
+    } else {
+      populateSectorTeFleet(this.state, this.rng);
+      // Seed an opening vacuum blossom telegraph so the atmospheric threat is legible early in Sector Te
+      spawnVacuumBlossom(this.state, { x: 260, y: 1520, z: 220 }, 260, 7.4);
+    }
   }
 
   private createInitialState(seed: number, theater: TheaterId, mode: GameModeId): SimulationState {
+    const isPharos = theater === 'pharos';
     return {
       seed,
       theater,
@@ -64,16 +78,30 @@ export class SimulationEngine {
         nextBlossomTimer: 6.5,
         stormRadius: 1150,
       },
+      pharosNode: {
+        center: { ...PHAROS_NODE_CENTER },
+        coreRadius: 165,
+        ringRadii: [540, 760, 920],
+        eclipseDir: { ...PHAROS_ECLIPSE_DIR },
+        rubyIntensity: 1.0,
+      },
       objective: {
-        evacTarget: 10,
+        evacTarget: isPharos ? 0 : 10,
         evacuatedCount: 0,
         lostTransports: 0,
-        totalTransports: 26,
-        remainingTransports: 26,
-        maxAllowedLost: 11,
+        totalTransports: isPharos ? 0 : 26,
+        remainingTransports: isPharos ? 0 : 26,
+        maxAllowedLost: isPharos ? 99 : 11,
+        hardpointsTotal: isPharos ? 6 : 0,
+        hardpointsSuppressed: 0,
+        hardpointsTarget: isPharos ? 4 : 0,
+        capitalsLost: 0,
+        maxCapitalsLost: isPharos ? 4 : 6,
         elapsedTime: 0,
         status: 'active',
-        outcomeNote: 'Escort civilian evacuation vessels above 2,560m corridor while avoiding Vortenbray vacuum blossoms.',
+        outcomeNote: isPharos
+          ? 'Suppress 4 of 6 Forward Node defense hardpoints across multi-vector assault lanes without losing 4 capital cruisers.'
+          : 'Escort civilian evacuation vessels above 2,560m corridor while avoiding Vortenbray vacuum blossoms.',
       },
       selectedIds: new Set<number>(),
       controlGroups: new Map<number, number[]>(),
@@ -88,8 +116,7 @@ export class SimulationEngine {
     this.accumulator = 0;
     this.rng = new SeededRng(seed);
     this.state = this.createInitialState(seed, theater, mode);
-    populateSectorTeFleet(this.state, this.rng);
-    spawnVacuumBlossom(this.state, { x: 260, y: 1520, z: 220 }, 260, 7.4);
+    this.populateTheater();
   }
 
   public stepFixed(dt: number): void {
@@ -97,24 +124,40 @@ export class SimulationEngine {
     this.state.stepCount++;
     this.state.objective.elapsedTime = this.state.simTime;
 
-    stepVortenbrayAndBlossoms(this.state, dt, this.rng);
+    if (this.state.theater === 'sector-te') {
+      stepVortenbrayAndBlossoms(this.state, dt, this.rng);
+    }
     stepFleetSimulation(this.state, this.grid, dt, this.rng);
     stepDestructionAndDebris(this.state, dt, this.rng);
 
-    // Update local objective state without overwriting history
     const obj = this.state.objective;
-    const remainingTransports = this.state.vessels.filter(
-      (v) => (v.vesselClass === 'evac_liner' || v.vesselClass === 'freighter') && v.alive && !v.evacuated,
-    ).length;
-    obj.remainingTransports = remainingTransports;
+    if (this.state.theater === 'sector-te') {
+      const remainingTransports = this.state.vessels.filter(
+        (v) => (v.vesselClass === 'evac_liner' || v.vesselClass === 'freighter') && v.alive && !v.evacuated,
+      ).length;
+      obj.remainingTransports = remainingTransports;
 
-    if (obj.status === 'active') {
-      if (obj.evacuatedCount >= obj.evacTarget) {
-        obj.status = 'victory';
-        obj.outcomeNote = `Evacuation corridor held: ${obj.evacuatedCount} civilian transports cleared the stratosphere.`;
-      } else if (obj.lostTransports >= obj.maxAllowedLost || (remainingTransports === 0 && obj.evacuatedCount < obj.evacTarget)) {
-        obj.status = 'defeat';
-        obj.outcomeNote = `Evacuation corridor collapsed: ${obj.lostTransports} transports lost before reaching orbit.`;
+      if (obj.status === 'active') {
+        if (obj.evacuatedCount >= obj.evacTarget) {
+          obj.status = 'victory';
+          obj.outcomeNote = `Evacuation corridor held: ${obj.evacuatedCount} civilian transports cleared the stratosphere.`;
+        } else if (
+          obj.lostTransports >= obj.maxAllowedLost ||
+          (remainingTransports === 0 && obj.evacuatedCount < obj.evacTarget)
+        ) {
+          obj.status = 'defeat';
+          obj.outcomeNote = `Evacuation corridor collapsed: ${obj.lostTransports} transports lost before reaching orbit.`;
+        }
+      }
+    } else if (this.state.theater === 'pharos') {
+      if (obj.status === 'active') {
+        if (obj.hardpointsSuppressed >= obj.hardpointsTarget) {
+          obj.status = 'victory';
+          obj.outcomeNote = `Forward Node perimeter breached: ${obj.hardpointsSuppressed} of ${obj.hardpointsTotal} defense hardpoints suppressed along the Ruby Eclipse corridor.`;
+        } else if (obj.capitalsLost >= obj.maxCapitalsLost) {
+          obj.status = 'defeat';
+          obj.outcomeNote = `Assault formation broken: ${obj.capitalsLost} capital cruisers lost before breaching the Forward Node.`;
+        }
       }
     }
 
@@ -285,25 +328,30 @@ export class SimulationEngine {
   public getAftermath(): AftermathSummary {
     const survivingVessels = this.state.vessels.filter((v) => v.alive || v.evacuated).length;
     const survivingCapitals = this.state.vessels.filter((v) => v.vesselClass === 'capital' && v.alive).length;
+    const isPharos = this.state.theater === 'pharos';
     return {
       theater: this.state.theater,
       mode: this.state.mode,
       historicalDateLabel:
         this.state.theater === 'sector-te'
           ? 'Undated Blood Eclipse War Incident (Date Unknown in Canon)'
-          : this.state.theater === 'pharos'
+          : isPharos
             ? 'Year 121 — Siege of the Ruby Eclipse'
             : 'Year 170 — Aureal Gate',
       localResult: this.state.objective.status,
       localReason: this.state.objective.outcomeNote,
-      historicalBoundaryNote:
-        'Local tactical survival is independent of recorded Sector Te history: Vortenbray inverted the sky and deleted fleeing ships via violent vacuum blossoms.',
+      historicalBoundaryNote: isPharos
+        ? 'Pharos (Year 121): Wider strategic finality remains unsettled in the historical record. Local penetration or withdrawal does not overwrite wider campaign history.'
+        : 'Local tactical survival is independent of recorded Sector Te history: Vortenbray inverted the sky and deleted fleeing ships via violent vacuum blossoms.',
       elapsedSeconds: this.state.simTime,
       totalInitialVessels: this.state.vessels.length,
       survivingVessels,
       survivingCapitals,
       evacuatedTransports: this.state.objective.evacuatedCount,
       lostTransports: this.state.objective.lostTransports,
+      hardpointsSuppressed: this.state.objective.hardpointsSuppressed,
+      hardpointsTotal: this.state.objective.hardpointsTotal,
+      capitalsLost: this.state.objective.capitalsLost,
       destroyedConventional: this.state.destroyedConventional,
       deletedByVacuum: this.state.deletedByVacuum,
     };
