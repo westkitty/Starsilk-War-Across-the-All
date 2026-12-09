@@ -1,0 +1,349 @@
+import type {
+  AftermathSummary,
+  FormationType,
+  OrderType,
+  SimulationState,
+  TelemetrySnapshot,
+} from '../sim/types';
+import type { CameraModeId, CameraSelectionBox } from '../camera/cameraRig';
+import type { QualityPresetId } from '../visual/renderBudget';
+
+export interface HudCallbacks {
+  onCameraMode: (mode: CameraModeId) => void;
+  onTogglePause: () => void;
+  onSpeed: (mult: number) => void;
+  onRestart: () => void;
+  onQuality: (preset: QualityPresetId) => void;
+  onToggleOverlay: () => void;
+  onSelectGroup: (slot: number) => void;
+  onOrder: (order: OrderType) => void;
+  onFormation: (formation: FormationType) => void;
+  onTestCapitalFracture: () => void;
+  onTestVacuumBlossom: () => void;
+}
+
+export class TacticalHud {
+  private readonly root: HTMLDivElement;
+  private readonly marqueeEl: HTMLDivElement;
+  private readonly diagEl: HTMLDivElement;
+  private readonly aftermathEl: HTMLDivElement;
+  private readonly objEl: HTMLDivElement;
+  private readonly selStatusEl: HTMLSpanElement;
+  private readonly diagBodyEl: HTMLDivElement;
+  private readonly camBtns = new Map<CameraModeId, HTMLButtonElement>();
+  private readonly pauseBtn: HTMLButtonElement;
+  private readonly overlayBtn: HTMLButtonElement;
+  private readonly qualitySel: HTMLSelectElement;
+
+  private hudHidden = false;
+  private diagOpen = false;
+  private aftermathDismissed = false;
+  private lastObjectiveStatus: string = 'active';
+
+  constructor(
+    parent: HTMLElement,
+    private readonly cb: HudCallbacks,
+  ) {
+    this.root = document.createElement('div');
+    this.root.className = 'hud-root';
+
+    // Restore HUD button shown only when H hides the HUD
+    const restoreBtn = document.createElement('button');
+    restoreBtn.className = 'hud-restore-btn';
+    restoreBtn.textContent = 'Show HUD (H)';
+    restoreBtn.onclick = () => this.setHudHidden(false);
+    this.root.appendChild(restoreBtn);
+
+    // Top Bar
+    const topbar = document.createElement('div');
+    topbar.className = 'hud-topbar hud-panel';
+
+    const leftStrip = document.createElement('div');
+    leftStrip.className = 'hud-strip';
+    leftStrip.innerHTML = `<span class="brand-title">STARSILK: WAR ACROSS THE ALL</span><span class="dev-pill">M1 DEV BUILD</span><span class="theater-pill">Sector Te · Undated Incident</span>`;
+
+    const rightStrip = document.createElement('div');
+    rightStrip.className = 'hud-strip';
+
+    const camModes: Array<{ id: CameraModeId; label: string }> = [
+      { id: 'observatory', label: '[1] Observatory' },
+      { id: 'command', label: '[2] Command' },
+      { id: 'free', label: '[3] Free' },
+    ];
+    for (const cm of camModes) {
+      const btn = document.createElement('button');
+      btn.className = 'hud-btn';
+      btn.textContent = cm.label;
+      btn.onclick = () => cb.onCameraMode(cm.id);
+      this.camBtns.set(cm.id, btn);
+      rightStrip.appendChild(btn);
+    }
+
+    this.pauseBtn = document.createElement('button');
+    this.pauseBtn.className = 'hud-btn';
+    this.pauseBtn.textContent = 'Pause';
+    this.pauseBtn.onclick = () => cb.onTogglePause();
+    rightStrip.appendChild(this.pauseBtn);
+
+    for (const spd of [1, 2]) {
+      const btn = document.createElement('button');
+      btn.className = 'hud-btn';
+      btn.textContent = `${spd}x`;
+      btn.onclick = () => cb.onSpeed(spd);
+      rightStrip.appendChild(btn);
+    }
+
+    this.qualitySel = document.createElement('select');
+    this.qualitySel.className = 'hud-select';
+    this.qualitySel.setAttribute('aria-label', 'Graphics quality preset');
+    for (const [val, label] of [
+      ['low', 'Low'],
+      ['balanced', 'Balanced'],
+      ['high', 'High'],
+    ] as const) {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = label;
+      if (val === 'balanced') opt.selected = true;
+      this.qualitySel.appendChild(opt);
+    }
+    this.qualitySel.onchange = () => cb.onQuality(this.qualitySel.value as QualityPresetId);
+    rightStrip.appendChild(this.qualitySel);
+
+    this.overlayBtn = document.createElement('button');
+    this.overlayBtn.className = 'hud-btn';
+    this.overlayBtn.textContent = 'Pressure (P)';
+    this.overlayBtn.onclick = () => cb.onToggleOverlay();
+    rightStrip.appendChild(this.overlayBtn);
+
+    const hideBtn = document.createElement('button');
+    hideBtn.className = 'hud-btn';
+    hideBtn.textContent = 'Hide (H)';
+    hideBtn.onclick = () => this.setHudHidden(true);
+    rightStrip.appendChild(hideBtn);
+
+    const restartBtn = document.createElement('button');
+    restartBtn.className = 'hud-btn';
+    restartBtn.textContent = 'Restart';
+    restartBtn.onclick = () => cb.onRestart();
+    rightStrip.appendChild(restartBtn);
+
+    topbar.append(leftStrip, rightStrip);
+    this.root.appendChild(topbar);
+
+    // Objective & Telemetry Card
+    this.objEl = document.createElement('div');
+    this.objEl.className = 'hud-objective hud-panel';
+    this.root.appendChild(this.objEl);
+
+    // Bottom Command Bar
+    const cmdBar = document.createElement('div');
+    cmdBar.className = 'hud-commandbar hud-panel';
+
+    const grpRow = document.createElement('div');
+    grpRow.className = 'cmd-row';
+    const grpLabel = document.createElement('span');
+    grpLabel.className = 'cmd-label';
+    grpLabel.textContent = 'Squads:';
+    grpRow.appendChild(grpLabel);
+    for (const slot of [1, 2, 3, 4, 5]) {
+      const b = document.createElement('button');
+      b.className = 'hud-btn';
+      b.textContent = slot === 5 ? 'G5 Evac' : `G${slot}`;
+      b.onclick = () => cb.onSelectGroup(slot);
+      grpRow.appendChild(b);
+    }
+    this.selStatusEl = document.createElement('span');
+    this.selStatusEl.style.color = '#69d2ff';
+    this.selStatusEl.style.marginLeft = '6px';
+    this.selStatusEl.textContent = '0 selected';
+    grpRow.appendChild(this.selStatusEl);
+
+    const ordRow = document.createElement('div');
+    ordRow.className = 'cmd-row';
+    const ordLabel = document.createElement('span');
+    ordLabel.className = 'cmd-label';
+    ordLabel.textContent = 'Orders:';
+    ordRow.appendChild(ordLabel);
+    for (const ord of ['move', 'attack', 'escort', 'patrol', 'hold', 'retreat', 'regroup'] as OrderType[]) {
+      const b = document.createElement('button');
+      b.className = 'hud-btn';
+      b.textContent = ord[0].toUpperCase() + ord.slice(1);
+      b.onclick = () => cb.onOrder(ord);
+      ordRow.appendChild(b);
+    }
+
+    const formRow = document.createElement('div');
+    formRow.className = 'cmd-row';
+    const formLabel = document.createElement('span');
+    formLabel.className = 'cmd-label';
+    formLabel.textContent = 'Formation:';
+    formRow.appendChild(formLabel);
+    for (const f of ['line', 'wedge', 'screen', 'dispersed', 'escort'] as FormationType[]) {
+      const b = document.createElement('button');
+      b.className = 'hud-btn';
+      b.textContent = f[0].toUpperCase() + f.slice(1);
+      b.onclick = () => cb.onFormation(f);
+      formRow.appendChild(b);
+    }
+
+    cmdBar.append(grpRow, ordRow, formRow);
+    this.root.appendChild(cmdBar);
+
+    // Developer Diagnostics Drawer (Shift+D)
+    this.diagEl = document.createElement('div');
+    this.diagEl.className = 'hud-diagnostics hud-panel';
+    this.diagEl.innerHTML = `<div style="font-weight:700;color:#69d2ff;margin-bottom:4px;">DEV DIAGNOSTICS (Shift+D)</div>`;
+    this.diagBodyEl = document.createElement('div');
+    this.diagBodyEl.className = 'diag-grid';
+    this.diagEl.appendChild(this.diagBodyEl);
+
+    const diagBtns = document.createElement('div');
+    diagBtns.className = 'cmd-row';
+    const fracBtn = document.createElement('button');
+    fracBtn.className = 'hud-btn';
+    fracBtn.textContent = 'Fracture Capital';
+    fracBtn.onclick = () => cb.onTestCapitalFracture();
+    const blosBtn = document.createElement('button');
+    blosBtn.className = 'hud-btn';
+    blosBtn.textContent = 'Spawn Blossom';
+    blosBtn.onclick = () => cb.onTestVacuumBlossom();
+    diagBtns.append(fracBtn, blosBtn);
+    this.diagEl.appendChild(diagBtns);
+    this.root.appendChild(this.diagEl);
+
+    // Aftermath Modal
+    this.aftermathEl = document.createElement('div');
+    this.aftermathEl.className = 'aftermath-modal';
+    this.root.appendChild(this.aftermathEl);
+
+    // Marquee Box
+    this.marqueeEl = document.createElement('div');
+    this.marqueeEl.className = 'marquee-box';
+    this.root.appendChild(this.marqueeEl);
+
+    parent.appendChild(this.root);
+  }
+
+  public setHudHidden(hidden: boolean): void {
+    this.hudHidden = hidden;
+    this.root.classList.toggle('hud-hidden', hidden);
+  }
+
+  public isHudHidden(): boolean {
+    return this.hudHidden;
+  }
+
+  public toggleDiagnostics(): void {
+    this.diagOpen = !this.diagOpen;
+    this.diagEl.classList.toggle('open', this.diagOpen);
+  }
+
+  public setOverlayActive(active: boolean): void {
+    this.overlayBtn.classList.toggle('active', active);
+  }
+
+  public setQualityValue(preset: QualityPresetId): void {
+    this.qualitySel.value = preset;
+  }
+
+  public resetAftermath(): void {
+    this.aftermathDismissed = false;
+    this.lastObjectiveStatus = 'active';
+    this.aftermathEl.classList.remove('open');
+  }
+
+  public update(
+    sim: SimulationState,
+    tel: TelemetrySnapshot,
+    aftermath: AftermathSummary,
+    cameraMode: CameraModeId,
+    paused: boolean,
+    marquee: CameraSelectionBox,
+    renderStats: { fps: number; draws: number; triangles: number; vortenbrayStatus: string },
+  ): void {
+    for (const [m, btn] of this.camBtns.entries()) {
+      btn.classList.toggle('active', m === cameraMode);
+    }
+    this.pauseBtn.classList.toggle('active', paused);
+    this.pauseBtn.textContent = paused ? 'Resume' : 'Pause';
+
+    this.selStatusEl.textContent = `${tel.selectedCount} selected`;
+
+    const vbPhase = sim.vortenbray.semantic.toUpperCase();
+    this.objEl.innerHTML = `
+      <div class="obj-row"><span>Evacuation Corridor</span><span class="obj-val">${sim.objective.evacuatedCount} / ${sim.objective.evacTarget}</span></div>
+      <div class="obj-row"><span>Transports Lost</span><span class="obj-val" style="color:${sim.objective.lostTransports > 5 ? '#ff6b57' : '#ffbe5c'}">${sim.objective.lostTransports} / ${sim.objective.maxAllowedLost}</span></div>
+      <div class="obj-row"><span>Active Sim Vessels</span><span class="obj-val">${tel.activeSimulatedVessels}</span></div>
+      <div class="obj-row"><span>Vacuum Deleted / Debris</span><span class="obj-val">${tel.deletedByVacuum} / ${tel.activeDebrisChunks}</span></div>
+      <div class="obj-row"><span>Vortenbray State</span><span class="obj-val">${vbPhase}</span></div>
+      <div class="obj-note">${sim.objective.outcomeNote}</div>
+    `;
+
+    if (this.diagOpen) {
+      this.diagBodyEl.innerHTML = `
+        <span>FPS</span><span>${renderStats.fps.toFixed(1)}</span>
+        <span>Draw Calls</span><span>${renderStats.draws}</span>
+        <span>Triangles</span><span>${renderStats.triangles.toLocaleString()}</span>
+        <span>Sim Time</span><span>${sim.simTime.toFixed(1)}s</span>
+        <span>Seed</span><span>${sim.seed}</span>
+        <span>Vortenbray</span><span>${renderStats.vortenbrayStatus}</span>
+      `;
+    }
+
+    if (marquee.active) {
+      const left = Math.min(marquee.x0, marquee.x1);
+      const top = Math.min(marquee.y0, marquee.y1);
+      const width = Math.abs(marquee.x1 - marquee.x0);
+      const height = Math.abs(marquee.y1 - marquee.y0);
+      this.marqueeEl.style.display = 'block';
+      this.marqueeEl.style.left = `${left}px`;
+      this.marqueeEl.style.top = `${top}px`;
+      this.marqueeEl.style.width = `${width}px`;
+      this.marqueeEl.style.height = `${height}px`;
+    } else {
+      this.marqueeEl.style.display = 'none';
+    }
+
+    if (sim.objective.status !== 'active' && this.lastObjectiveStatus === 'active') {
+      this.aftermathDismissed = false;
+    }
+    this.lastObjectiveStatus = sim.objective.status;
+
+    if (sim.objective.status !== 'active' && !this.aftermathDismissed) {
+      this.aftermathEl.classList.add('open');
+      this.aftermathEl.innerHTML = `
+        <div class="aftermath-title ${aftermath.localResult}">
+          LOCAL TACTICAL RESULT: ${aftermath.localResult.toUpperCase()}
+        </div>
+        <div style="font-size:12px;">${aftermath.localReason}</div>
+        <div class="aftermath-stats">
+          <span>Evacuated Transports</span><strong>${aftermath.evacuatedTransports}</strong>
+          <span>Transports Lost</span><strong>${aftermath.lostTransports}</strong>
+          <span>Surviving Vessels</span><strong>${aftermath.survivingVessels} / ${aftermath.totalInitialVessels}</strong>
+          <span>Surviving Capitals</span><strong>${aftermath.survivingCapitals}</strong>
+          <span>Conventional Destroyed</span><strong>${aftermath.destroyedConventional}</strong>
+          <span>Vacuum Deleted</span><strong>${aftermath.deletedByVacuum}</strong>
+          <span>Elapsed Time</span><strong>${aftermath.elapsedSeconds.toFixed(1)}s</strong>
+          <span>Classification</span><strong>${aftermath.historicalDateLabel}</strong>
+        </div>
+        <div class="aftermath-history">${aftermath.historicalBoundaryNote}</div>
+        <div class="cmd-row">
+          <button class="hud-btn active" id="af-restart">Restart Scenario</button>
+          <button class="hud-btn" id="af-observe">Continue Observing</button>
+        </div>
+      `;
+      this.aftermathEl.querySelector('#af-restart')?.addEventListener('click', () => this.cb.onRestart());
+      this.aftermathEl.querySelector('#af-observe')?.addEventListener('click', () => {
+        this.aftermathDismissed = true;
+        this.aftermathEl.classList.remove('open');
+      });
+    } else if (sim.objective.status === 'active') {
+      this.aftermathEl.classList.remove('open');
+    }
+  }
+
+  public dispose(): void {
+    this.root.remove();
+  }
+}

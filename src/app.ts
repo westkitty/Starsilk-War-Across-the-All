@@ -1,0 +1,610 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+
+import { SimulationEngine, FIXED_DT } from './sim/simulationEngine';
+import type { FormationType, OrderType } from './sim/types';
+import { StellarLightRig } from './visual/lightRig';
+import { EnvironmentField, setActiveEnvironmentField } from './visual/environmentField';
+import { SpatialEventBus, CameraTrauma } from './visual/eventBus';
+import { createFiniteGuardPass } from './visual/finiteGuard';
+import { FRAME_BUDGETS, type QualityPresetId } from './visual/renderBudget';
+import { loadDraxisCatalog, type DraxisCatalog } from './assets/draxisCatalog';
+import { DrakkenAssetLoader, type LoadedDrakkenInstance } from './assets/assetLoader';
+import { DraxisEffectController } from './assets/draxisEffects';
+import { createSectorTeTerrainAndObservatory } from './theaters/sectorTe/terrainAndObservatory';
+import { createSectorTeLivingSky } from './theaters/sectorTe/livingSky';
+import { createFleetVisualEngine } from './combat/spacecraftFactory';
+import { MultiScaleCameraRig, type CameraModeId } from './camera/cameraRig';
+import { TacticalHud } from './ui/hud';
+
+export class StarsilkApp {
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene: THREE.Scene;
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly composer: EffectComposer;
+  private readonly bloomPass: UnrealBloomPass;
+
+  private readonly lightRig = new StellarLightRig();
+  private readonly envField = new EnvironmentField(20261209, 0.28, 0.002);
+  private readonly eventBus = new SpatialEventBus();
+  private readonly trauma = new CameraTrauma();
+  private readonly sim = new SimulationEngine(20261209, 'sector-te', 'historical');
+  private readonly assetLoader: DrakkenAssetLoader;
+  private readonly vortenbrayCarrier = new THREE.Group();
+  private readonly vortenbrayEffects = new DraxisEffectController();
+
+  private readonly terrain: ReturnType<typeof createSectorTeTerrainAndObservatory>;
+  private readonly sky: ReturnType<typeof createSectorTeLivingSky>;
+  private readonly fleetVisual: ReturnType<typeof createFleetVisualEngine>;
+  private readonly cameraRig: MultiScaleCameraRig;
+  private readonly hud: TacticalHud;
+
+  private catalog: DraxisCatalog | null = null;
+  private vortenbrayInstance: LoadedDrakkenInstance | null = null;
+  private vortenbrayStatus = 'loading';
+  private envMapRT: THREE.WebGLRenderTarget | null = null;
+
+  private quality: QualityPresetId = 'balanced';
+  private paused = false;
+  private simSpeed = 1.0;
+  private pressureOverlayVisible = false;
+  private rafId = 0;
+  private lastTimeMs = 0;
+  private fpsSmoothed = 60;
+  private disposed = false;
+  private holdCapture = false;
+  private activeFlashIntensity = 0;
+  private activeFlashColor = new THREE.Color(0x69d2ff);
+  private activeWaveRadius = 0;
+  private activeWaveOrigin = new THREE.Vector3();
+  private activeWaveIntensity = 0;
+  private activeWaveColor = new THREE.Color(0x69d2ff);
+
+  private readonly cleanupHandlers: Array<() => void> = [];
+
+  constructor(private readonly container: HTMLElement) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer.info.autoReset = false;
+    this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, FRAME_BUDGETS[this.quality].pixelRatio));
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    this.scene.fog = new THREE.FogExp2(0x132238, 0.00011);
+
+    const aspect = (container.clientWidth || window.innerWidth) / Math.max(1, container.clientHeight || window.innerHeight);
+    this.camera = new THREE.PerspectiveCamera(58, aspect, 2.5, 24000);
+
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight),
+      0.16,
+      0.32,
+      0.90,
+    );
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(createFiniteGuardPass());
+    this.composer.addPass(new OutputPass());
+
+    // Shared StellarLightRig & Three.js scene lights
+    this.lightRig.setStars([
+      { position: new THREE.Vector3(4200, 4800, -3600), color: new THREE.Color(0xd8ecff), radius: 420, intensity: 1.75 },
+      { position: new THREE.Vector3(-3400, 2600, 2800), color: new THREE.Color(0x69a4e8), radius: 260, intensity: 0.55 },
+    ]);
+    this.lightRig.setQuality(this.quality);
+    this.envMapRT = this.lightRig.buildEnvironment(this.renderer);
+    if (this.envMapRT) this.scene.environment = this.envMapRT.texture;
+
+    const sunLight = new THREE.DirectionalLight(0xdbeeff, 2.25);
+    sunLight.position.set(4200, 4800, -3600);
+    const hemiLight = new THREE.HemisphereLight(0x6da4dd, 0x162235, 1.05);
+    const rimLight = new THREE.DirectionalLight(0xffca8a, 0.55);
+    rimLight.position.set(-2200, 1200, 3200);
+    this.scene.add(sunLight, hemiLight, rimLight);
+
+    setActiveEnvironmentField(this.envField);
+    this.assetLoader = new DrakkenAssetLoader(this.lightRig);
+
+    this.terrain = createSectorTeTerrainAndObservatory(this.lightRig);
+    this.sky = createSectorTeLivingSky(this.lightRig);
+    this.fleetVisual = createFleetVisualEngine(this.lightRig);
+
+    this.vortenbrayCarrier.name = 'VORTENBRAY_CARRIER';
+    this.vortenbrayEffects.setField(this.envField);
+    this.vortenbrayEffects.setParams(1.25, 2.2, 'inherit');
+
+    this.scene.add(
+      this.sky.group,
+      this.terrain.group,
+      this.fleetVisual.group,
+      this.vortenbrayCarrier,
+      this.vortenbrayEffects.creatureLocalGroup,
+      this.vortenbrayEffects.worldSpaceGroup,
+    );
+
+    this.cameraRig = new MultiScaleCameraRig(this.camera, this.renderer.domElement);
+    this.cameraRig.onClickSelect = (nx, ny, additive) => this.handleClickSelect(nx, ny, additive);
+    this.cameraRig.onMarqueeSelect = (rect, additive) => this.handleMarqueeSelect(rect, additive);
+    this.cameraRig.onRightOrder = (nx, ny) => this.handleRightOrder(nx, ny);
+
+    this.hud = new TacticalHud(container, {
+      onCameraMode: (m) => this.cameraRig.setMode(m),
+      onTogglePause: () => {
+        this.paused = !this.paused;
+      },
+      onSpeed: (mult) => {
+        this.simSpeed = mult;
+        this.paused = false;
+      },
+      onRestart: () => this.restart(),
+      onQuality: (q) => this.setQuality(q),
+      onToggleOverlay: () => this.setOverlayVisible(!this.pressureOverlayVisible),
+      onSelectGroup: (slot) => {
+        this.sim.selectControlGroup(slot);
+      },
+      onOrder: (order) => this.issueOrderToSelected(order),
+      onFormation: (formation) => this.setFormationOnSelected(formation),
+      onTestCapitalFracture: () => this.triggerTestCapitalFracture(),
+      onTestVacuumBlossom: () => this.triggerTestVacuumBlossom(),
+    });
+
+    this.bindGlobalHandlers();
+    this.installDebugBridge();
+    void this.loadVortenbray();
+
+    this.lastTimeMs = performance.now();
+    this.rafId = requestAnimationFrame(this.loop);
+  }
+
+  private async loadVortenbray(): Promise<void> {
+    try {
+      this.catalog = await loadDraxisCatalog('./assets/draxis/registry.json');
+      const entry = this.catalog.get('012_vortenbray');
+      if (!entry) {
+        this.vortenbrayStatus = 'REJECTED: missing 012_vortenbray in registry';
+        return;
+      }
+      const instance = await this.assetLoader.acquire(entry, { hideContextNodes: true });
+      if (this.disposed) {
+        instance.release();
+        return;
+      }
+      this.vortenbrayInstance = instance;
+      // Scale Vortenbray to monumental stratospheric height (~500m tall, ~790m wide)
+      const vbScale = 62;
+      this.vortenbrayCarrier.scale.setScalar(vbScale);
+      instance.root.position.set(0, -4.0, 0);
+      this.vortenbrayCarrier.add(instance.root);
+      this.vortenbrayEffects.configure(entry);
+      this.vortenbrayStatus = `RUNTIME_PASS (${instance.meshCount} meshes, ${instance.triangleCount} tris)`;
+    } catch (err) {
+      this.vortenbrayStatus = `ERROR: ${err instanceof Error ? err.message : String(err)}`;
+      console.error('Failed to load Vortenbray:', err);
+    }
+  }
+
+  private bindGlobalHandlers(): void {
+    const onResize = () => {
+      const w = this.container.clientWidth || window.innerWidth;
+      const h = Math.max(1, this.container.clientHeight || window.innerHeight);
+      this.camera.aspect = w / h;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(w, h);
+      this.composer.setSize(w, h);
+      this.bloomPass.resolution.set(w, h);
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+      if (e.code === 'Digit1' && !e.shiftKey) this.cameraRig.setMode('observatory');
+      else if (e.code === 'Digit2' && !e.shiftKey) this.cameraRig.setMode('command');
+      else if (e.code === 'Digit3' && !e.shiftKey) this.cameraRig.setMode('free');
+      else if (e.code === 'Space') {
+        e.preventDefault();
+        this.paused = !this.paused;
+      } else if (e.code === 'KeyH') this.hud.setHudHidden(!this.hud.isHudHidden());
+      else if (e.code === 'KeyP') this.setOverlayVisible(!this.pressureOverlayVisible);
+      else if (e.code === 'KeyR' && !e.ctrlKey && !e.metaKey) this.restart();
+      else if (e.code === 'KeyF') this.focusSelectionOrVortenbray();
+      else if (e.code === 'KeyD' && e.shiftKey) this.hud.toggleDiagnostics();
+    };
+
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      this.paused = true;
+    };
+
+    window.addEventListener('resize', onResize);
+    window.addEventListener('keydown', onKeyDown);
+    this.renderer.domElement.addEventListener('webglcontextlost', onContextLost);
+
+    this.cleanupHandlers.push(
+      () => window.removeEventListener('resize', onResize),
+      () => window.removeEventListener('keydown', onKeyDown),
+      () => this.renderer.domElement.removeEventListener('webglcontextlost', onContextLost),
+    );
+  }
+
+  private focusSelectionOrVortenbray(): void {
+    const firstId = this.sim.state.selectedIds.values().next().value as number | undefined;
+    if (firstId !== undefined) {
+      const v = this.sim.state.vessels.find((u) => u.id === firstId && u.alive);
+      if (v) {
+        this.cameraRig.focusPoint(new THREE.Vector3(v.position.x, v.position.y, v.position.z), new THREE.Vector3(220, 90, 260));
+        return;
+      }
+    }
+    const vb = this.sim.state.vortenbray.position;
+    this.cameraRig.focusPoint(new THREE.Vector3(vb.x, vb.y, vb.z), new THREE.Vector3(560, 140, 780));
+  }
+
+  private handleClickSelect(nx: number, ny: number, additive: boolean): void {
+    const proj = new THREE.Vector3();
+    let bestId: number | null = null;
+    let bestDist = 0.08;
+    for (const v of this.sim.state.vessels) {
+      if (!v.alive || v.evacuated || v.faction === 'drakken') continue;
+      proj.set(v.position.x, v.position.y, v.position.z).project(this.camera);
+      if (proj.z > 1 || proj.z < -1) continue;
+      const d = Math.hypot(proj.x - nx, proj.y - ny);
+      if (d < bestDist) {
+        bestDist = d;
+        bestId = v.id;
+      }
+    }
+    this.sim.selectUnits(bestId !== null ? [bestId] : [], additive);
+  }
+
+  private handleMarqueeSelect(rect: { x0: number; y0: number; x1: number; y1: number }, additive: boolean): void {
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    const proj = new THREE.Vector3();
+    const hits: number[] = [];
+    for (const v of this.sim.state.vessels) {
+      if (!v.alive || v.evacuated || v.faction === 'drakken') continue;
+      proj.set(v.position.x, v.position.y, v.position.z).project(this.camera);
+      if (proj.z > 1 || proj.z < -1) continue;
+      const sx = (proj.x * 0.5 + 0.5) * w;
+      const sy = (-proj.y * 0.5 + 0.5) * h;
+      if (sx >= rect.x0 && sx <= rect.x1 && sy >= rect.y0 && sy <= rect.y1) {
+        hits.push(v.id);
+      }
+    }
+    this.sim.selectUnits(hits, additive);
+  }
+
+  private handleRightOrder(nx: number, ny: number): void {
+    if (this.sim.state.selectedIds.size === 0) return;
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(new THREE.Vector2(nx, ny), this.camera);
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1320);
+    const hit = new THREE.Vector3();
+    if (raycaster.ray.intersectPlane(plane, hit)) {
+      this.sim.issueOrder([...this.sim.state.selectedIds], 'move', {
+        x: THREE.MathUtils.clamp(hit.x, -2600, 2600),
+        y: 1320,
+        z: THREE.MathUtils.clamp(hit.z, -2400, 2200),
+      });
+    }
+  }
+
+  private issueOrderToSelected(order: OrderType): void {
+    const ids = [...this.sim.state.selectedIds];
+    if (ids.length === 0) {
+      this.sim.selectControlGroup(1);
+    }
+    const finalIds = [...this.sim.state.selectedIds];
+    const vb = this.sim.state.vortenbray.position;
+    const target =
+      order === 'attack'
+        ? { x: vb.x, y: vb.y, z: vb.z }
+        : order === 'retreat'
+          ? { x: 0, y: 2620, z: 900 }
+          : { x: 240, y: 1580, z: 180 };
+    this.sim.issueOrder(finalIds, order, target);
+  }
+
+  private setFormationOnSelected(formation: FormationType): void {
+    if (this.sim.state.selectedIds.size === 0) this.sim.selectControlGroup(1);
+    this.sim.setFormation([...this.sim.state.selectedIds], formation);
+  }
+
+  public setQuality(preset: QualityPresetId): void {
+    this.quality = preset;
+    const b = FRAME_BUDGETS[preset];
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, b.pixelRatio));
+    this.bloomPass.enabled = b.bloom;
+    this.lightRig.setQuality(preset);
+    this.hud.setQualityValue(preset);
+    if (this.vortenbrayInstance) {
+      this.vortenbrayInstance.animator.setAnimationLod(
+        preset === 'low' ? 'low_resource' : preset === 'high' ? 'high_fidelity' : 'balanced',
+      );
+    }
+  }
+
+  public setOverlayVisible(visible: boolean): void {
+    this.pressureOverlayVisible = visible;
+    this.sky.setPressureOverlayVisible(visible);
+    this.hud.setOverlayActive(visible);
+  }
+
+  public triggerTestCapitalFracture(unitId?: number): number | null {
+    const cap =
+      unitId !== undefined
+        ? this.sim.state.vessels.find((v) => v.id === unitId && v.alive)
+        : this.sim.state.vessels.find((v) => v.vesselClass === 'capital' && v.alive);
+    if (!cap) return null;
+    this.sim.applyDirectCapitalDamage(cap.id, 3000, 'spine');
+    return cap.id;
+  }
+
+  public triggerTestVacuumBlossom(pos?: { x: number; y: number; z: number }, radius = 290): number {
+    const target = pos ?? {
+      x: this.sim.state.vortenbray.position.x + 180,
+      y: 1380,
+      z: this.sim.state.vortenbray.position.z + 420,
+    };
+    return this.sim.triggerVacuumBlossomAt(target, radius);
+  }
+
+  public restart(seed = this.sim.state.seed): void {
+    this.sim.reset(seed, 'sector-te', 'historical');
+    this.eventBus.reset();
+    this.activeFlashIntensity = 0;
+    this.activeWaveIntensity = 0;
+    this.hud.resetAftermath();
+  }
+
+  private renderOnce(rawDt: number): void {
+    if (!this.paused) {
+      this.sim.advance(rawDt * this.simSpeed);
+      this.eventBus.step(rawDt * this.simSpeed);
+    }
+    this.trauma.step(rawDt);
+
+    for (const ev of this.sim.drainEvents()) {
+      const origin = new THREE.Vector3(ev.position.x, ev.position.y, ev.position.z);
+      if (ev.kind === 'capital_fracture' || ev.kind === 'debris_impact') {
+        const col = 0xff7b29;
+        this.eventBus.publish({ type: 'impact', origin, energy: ev.energy, radius: ev.radius, propagationSpeed: 1800, color: col });
+        this.activeFlashColor.setHex(col);
+        this.activeFlashIntensity = Math.max(this.activeFlashIntensity, 0.36);
+        this.activeWaveOrigin.copy(origin);
+        this.activeWaveRadius = 10;
+        this.activeWaveColor.setHex(col);
+        this.activeWaveIntensity = 1.25;
+        this.trauma.add(ev.kind === 'capital_fracture' ? 0.35 : 0.42);
+      } else if (ev.kind === 'vacuum_deletion') {
+        const col = 0x70d8ff;
+        this.eventBus.publish({ type: 'drakken_action', origin, energy: ev.energy, radius: ev.radius, propagationSpeed: 2200, color: col });
+        this.activeFlashColor.setHex(col);
+        this.activeFlashIntensity = Math.max(this.activeFlashIntensity, 0.26);
+        this.activeWaveOrigin.copy(origin);
+        this.activeWaveRadius = 10;
+        this.activeWaveColor.setHex(col);
+        this.activeWaveIntensity = 1.1;
+        this.trauma.add(0.22);
+      } else if (ev.kind === 'debris_cloud_entry') {
+        this.lightRig.submitEmitter(origin, 0xff6e24, 2.6, 1500);
+      }
+    }
+
+    this.activeFlashIntensity = Math.max(0, this.activeFlashIntensity - rawDt * 1.4);
+    this.lightRig.setFlash(this.activeFlashColor, this.activeFlashIntensity);
+    if (this.activeWaveIntensity > 0.01) {
+      this.activeWaveRadius += rawDt * 1750;
+      this.activeWaveIntensity = Math.max(0, this.activeWaveIntensity - rawDt * 0.85);
+      this.lightRig.setWave(this.activeWaveOrigin, this.activeWaveRadius, 320, this.activeWaveColor, this.activeWaveIntensity);
+    } else {
+      this.lightRig.setWave(this.activeWaveOrigin, 0, 0, 0x000000, 0);
+    }
+
+    const vb = this.sim.state.vortenbray;
+    this.envField.setTime(this.sim.state.simTime);
+    this.envField.setSourcesWithEvents(
+      [
+        {
+          kind: 'vortex',
+          position: new THREE.Vector3(vb.position.x, vb.position.y, vb.position.z),
+          strength: 60 + vb.pressureIntensity * 50,
+          radius: vb.stormRadius,
+          axis: new THREE.Vector3(0, 1, 0),
+        },
+      ],
+      this.eventBus,
+    );
+
+    this.vortenbrayCarrier.position.set(vb.position.x, vb.position.y, vb.position.z);
+    if (this.vortenbrayInstance) {
+      if (this.vortenbrayInstance.animator.getState() !== vb.semantic) {
+        this.vortenbrayInstance.animator.selectSemantic(vb.semantic);
+      }
+      this.vortenbrayInstance.animator.update(this.paused ? 0 : rawDt * this.simSpeed);
+      this.vortenbrayEffects.update(
+        this.paused ? 0 : rawDt * this.simSpeed,
+        this.sim.state.simTime,
+        vb.semantic,
+        this.vortenbrayInstance.root,
+        62,
+      );
+    }
+
+    const cloudDetail = this.quality === 'low' ? 2.0 : this.quality === 'balanced' ? 3.0 : 4.0;
+    this.terrain.update(this.sim.state.simTime, this.sim.state.scars, vb.pressureIntensity);
+    this.sky.update(this.sim.state.simTime, vb, this.sim.state.blossoms, cloudDetail);
+    this.fleetVisual.update(this.sim.state, 1.0);
+    this.lightRig.commitEmitters();
+
+    this.cameraRig.update(rawDt);
+    this.trauma.apply(this.camera);
+    this.renderer.info.reset();
+    this.composer.render();
+    this.trauma.restore(this.camera);
+
+    const tel = this.sim.getTelemetry();
+    const aftermath = this.sim.getAftermath();
+    this.hud.update(this.sim.state, tel, aftermath, this.cameraRig.mode, this.paused, this.cameraRig.marquee, {
+      fps: this.fpsSmoothed,
+      draws: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      vortenbrayStatus: this.vortenbrayStatus,
+    });
+  }
+
+  private readonly loop = (nowMs: number): void => {
+    if (this.disposed || this.holdCapture) return;
+    this.rafId = requestAnimationFrame(this.loop);
+
+    const rawDt = Math.min(0.1, Math.max(0.001, (nowMs - this.lastTimeMs) / 1000));
+    this.lastTimeMs = nowMs;
+    this.fpsSmoothed = this.fpsSmoothed * 0.9 + (1 / rawDt) * 0.1;
+    this.renderOnce(rawDt);
+  };
+
+  private installDebugBridge(): void {
+    const win = window as unknown as Record<string, unknown>;
+    win.__STARSILK_DEBUG__ = {
+      holdForScreenshot: (hold: boolean) => {
+        this.holdCapture = hold;
+        if (hold) {
+          cancelAnimationFrame(this.rafId);
+          this.renderOnce(0.001);
+        } else {
+          this.lastTimeMs = performance.now();
+          this.rafId = requestAnimationFrame(this.loop);
+        }
+      },
+      getTelemetry: () => this.sim.getTelemetry(),
+      getAftermath: () => this.sim.getAftermath(),
+      getRenderStats: () => ({
+        fps: Number(this.fpsSmoothed.toFixed(2)),
+        draws: this.renderer.info.render.calls,
+        triangles: this.renderer.info.render.triangles,
+        quality: this.quality,
+        cameraMode: this.cameraRig.mode,
+        paused: this.paused,
+      }),
+      getVortenbrayStatus: () => {
+        const inst = this.vortenbrayInstance;
+        let sampleNodePos: [number, number, number] | null = null;
+        if (inst) {
+          const child = inst.root.getObjectByName('VB_GoldFilament_A0') ?? inst.root.children[0];
+          if (child) {
+            const wp = new THREE.Vector3();
+            child.getWorldPosition(wp);
+            sampleNodePos = [wp.x, wp.y, wp.z];
+          }
+        }
+        return {
+          status: this.vortenbrayStatus,
+          loaded: inst !== null,
+          meshCount: inst?.meshCount ?? 0,
+          triangleCount: inst?.triangleCount ?? 0,
+          contextAudit: inst?.contextAudit ?? null,
+          rigReport: inst?.animator.getRigCapabilityReport() ?? null,
+          carrierPosition: this.vortenbrayCarrier.position.toArray(),
+          sampleNodeWorldPos: sampleNodePos,
+        };
+      },
+      setCameraMode: (mode: CameraModeId, immediate = true) => this.cameraRig.setMode(mode, immediate),
+      setObservatoryAngles: (yaw: number, pitch: number, fov = 58) => this.cameraRig.setObservatoryAngles(yaw, pitch, fov),
+      focusVortenbray: () => {
+        this.cameraRig.setMode('free', true);
+        const vb = this.sim.state.vortenbray.position;
+        this.cameraRig.focusPoint(new THREE.Vector3(vb.x, vb.y, vb.z), new THREE.Vector3(360, 120, 620));
+        this.cameraRig.snapToMode('free');
+      },
+      focusCapital: (id?: number) => {
+        const cap =
+          id !== undefined
+            ? this.sim.state.vessels.find((v) => v.id === id)
+            : this.sim.state.vessels.find((v) => v.vesselClass === 'capital' && v.alive);
+        if (!cap) return false;
+        this.cameraRig.setMode('free', true);
+        this.cameraRig.focusPoint(new THREE.Vector3(cap.position.x, cap.position.y, cap.position.z), new THREE.Vector3(160, 75, 220));
+        this.cameraRig.snapToMode('free');
+        return true;
+      },
+      focusActiveDebris: () => {
+        const ch = this.sim.state.chunks.find((c) => !c.impacted) ?? this.sim.state.chunks[0];
+        if (!ch) return false;
+        this.cameraRig.setMode('free', true);
+        this.cameraRig.focusPoint(new THREE.Vector3(ch.position.x, ch.position.y, ch.position.z), new THREE.Vector3(140, 65, 190));
+        this.cameraRig.snapToMode('free');
+        return true;
+      },
+      focusActiveBlossom: () => {
+        const b = this.sim.state.blossoms[0];
+        if (!b) return false;
+        this.cameraRig.setMode('free', true);
+        this.cameraRig.focusPoint(new THREE.Vector3(b.position.x, b.position.y, b.position.z), new THREE.Vector3(240, 120, 320));
+        this.cameraRig.snapToMode('free');
+        return true;
+      },
+      selectGroup: (slot: number) => this.sim.selectControlGroup(slot),
+      issueOrder: (order: OrderType, targetPos?: { x: number; y: number; z: number }) =>
+        this.sim.issueOrder([...this.sim.state.selectedIds], order, targetPos),
+      setFormation: (formation: FormationType) => this.sim.setFormation([...this.sim.state.selectedIds], formation),
+      triggerCapitalFracture: (id?: number) => this.triggerTestCapitalFracture(id),
+      triggerVacuumBlossom: (pos?: { x: number; y: number; z: number }, radius?: number) =>
+        this.triggerTestVacuumBlossom(pos, radius),
+      setHudHidden: (hidden: boolean) => this.hud.setHudHidden(hidden),
+      setOverlayVisible: (visible: boolean) => this.setOverlayVisible(visible),
+      setQuality: (preset: QualityPresetId) => this.setQuality(preset),
+      setPaused: (paused: boolean) => {
+        this.paused = paused;
+      },
+      advanceSimSteps: (n: number) => {
+        for (let i = 0; i < n; i++) this.sim.stepFixed(FIXED_DT);
+      },
+      forceVictoryCheckState: () => {
+        const liners = this.sim.state.vessels.filter(
+          (v) => (v.vesselClass === 'evac_liner' || v.vesselClass === 'freighter') && v.alive && !v.evacuated,
+        );
+        for (const l of liners.slice(0, this.sim.state.objective.evacTarget)) {
+          l.position.y = 2580;
+        }
+        this.sim.stepFixed(FIXED_DT);
+      },
+      restart: (seed?: number) => this.restart(seed),
+      testRejectUnpackagedAsset: async (id = '000_the_egg') => {
+        if (!this.catalog) return { rejected: false, message: 'catalog not loaded' };
+        const entry = this.catalog.get(id);
+        if (!entry) return { rejected: false, message: 'entry missing' };
+        try {
+          await this.assetLoader.acquire(entry);
+          return { rejected: false, message: 'unexpectedly succeeded' };
+        } catch (err) {
+          return { rejected: true, message: err instanceof Error ? err.message : String(err) };
+        }
+      },
+    };
+  }
+
+  public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    cancelAnimationFrame(this.rafId);
+    this.cleanupHandlers.forEach((fn) => fn());
+    this.cameraRig.dispose();
+    this.hud.dispose();
+    this.vortenbrayInstance?.release();
+    this.vortenbrayEffects.clearEffects();
+    this.assetLoader.disposeAll();
+    this.terrain.dispose();
+    this.sky.dispose();
+    this.fleetVisual.dispose();
+    this.envMapRT?.dispose();
+    this.composer.dispose();
+    this.renderer.dispose();
+    this.renderer.domElement.remove();
+  }
+}
