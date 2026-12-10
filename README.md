@@ -7,6 +7,10 @@ A real-time 3D celestial warfare experience built with Three.js, TypeScript, and
 ## Live Preview
 - **GitHub Pages (`v1.0.1`)**: https://westkitty.github.io/Starsilk-War-Across-the-All/
 
+## macOS Dock Launcher
+
+[Build the macOS launcher](./macos/README.md) to play the bundled game offline in a dedicated Brave window.
+
 ## Controls (All Three Theaters)
 - **Theater & Mode Selectors**: Top-left dropdowns switch live between `Sector Te (Undated)`, `Pharos (Year 121)`, and `Aureal Gate / Hal'Ven (Year 170)`, and between `Historical Reconstruction`, `Tactical Simulation`, `War Sandbox`, and `Cinematic Observatory`.
 - **Camera Modes**: `[1]` Observatory Terrace / Flagship Deck · `[2]` Fleet Command · `[3]` Free Cinematic · `[4]` Cosmological Observation *(Aureal / Hal'Ven orbital overview)* · `[C]` Auto-Director
