@@ -131,7 +131,7 @@ export class TacticalHud {
     brandSpan.textContent = 'STARSILK: WAR ACROSS THE ALL';
     const devPill = document.createElement('span');
     devPill.className = 'dev-pill';
-    devPill.textContent = 'M6 FULL-SUITE BUILD';
+    devPill.textContent = 'v1.0 RELEASE';
 
     this.theaterSel = document.createElement('select');
     this.theaterSel.className = 'hud-select';

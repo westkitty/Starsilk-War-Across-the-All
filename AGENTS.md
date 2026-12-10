@@ -36,5 +36,9 @@ npm run validate:assets
 npm test
 npm run build
 npx vite preview --port 4173 --strictPort &
-node scripts/e2e/verifyM1.mjs http://localhost:4173
+node scripts/e2e/verifyM7Release.mjs http://localhost:4173
+node scripts/e2e/verifyM6Suite.mjs http://localhost:4173
+node scripts/e2e/verifySectorTe.mjs http://localhost:4173
+node scripts/e2e/verifyPharos.mjs http://localhost:4173
+node scripts/e2e/verifyAurealGate.mjs http://localhost:4173
 ```

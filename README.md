@@ -1,11 +1,11 @@
 # Starsilk: War Across the All
 
-> **Development Build Notice (M6 — Full-Suite Build)**: Playable **Theater I: Sector Te**, **Theater II: Pharos (Year 121 — Siege of the Ruby Eclipse)**, and **Theater III: The Aureal Gate & Hal'Ven Heliocide (Year 170)** plus **all 4 game modes**, **War Sandbox**, **Seeded Replay**, **Cinematic Director**, **65-Model DRAXIS Inspection Bay**, **Opt-In Procedural Web Audio**, and **Settings & Accessibility** are live (`M6 FULL-SUITE BUILD`). Final integration and v1.0 release packaging (M7) follow.
+> **Release `v1.0.0` (`v1.0 RELEASE`)**: Complete three-theater real-time 3D celestial warfare release across **Theater I: Sector Te (Undated)**, **Theater II: Pharos (Year 121 — Siege of the Ruby Eclipse)**, and **Theater III: The Aureal Gate & Hal'Ven Heliocide (Year 170)**, with **all 4 game modes**, **War Sandbox**, **Seeded Replay**, **Cinematic Director**, **65-Model DRAXIS Inspection Bay**, **Opt-In Procedural Web Audio**, and **Settings & Accessibility**.
 
 A real-time 3D celestial warfare experience built with Three.js, TypeScript, and Vite, grounded in the Starsilk ecosystem. Command 300+ autonomous fleet vessels across atmospheric, orbital, and cosmological battlefields, transition seamlessly from surface/flagship observation decks to free cinematic flight and cosmic aftermath scale, witness multi-stage capital-ship structural failures, and confront Drakken environmental warfare, orbital sieges, and the Hal'Ven Heliocide.
 
 ## Live Preview
-- **GitHub Pages (`M6 FULL-SUITE BUILD`)**: https://westkitty.github.io/Starsilk-War-Across-the-All/
+- **GitHub Pages (`v1.0.0`)**: https://westkitty.github.io/Starsilk-War-Across-the-All/
 
 ## Controls (All Three Theaters)
 - **Theater & Mode Selectors**: Top-left dropdowns switch live between `Sector Te (Undated)`, `Pharos (Year 121)`, and `Aureal Gate / Hal'Ven (Year 170)`, and between `Historical Reconstruction`, `Tactical Simulation`, `War Sandbox`, and `Cinematic Observatory`.
@@ -21,7 +21,12 @@ npm ci
 npm run validate:assets
 npm test
 npm run build
-npm run preview
+npx vite preview --port 4173 --strictPort &
+npm run e2e:release -- http://localhost:4173
+npm run e2e:m6 -- http://localhost:4173
+npm run e2e:sector-te -- http://localhost:4173
+npm run e2e:pharos -- http://localhost:4173
+npm run e2e:aureal -- http://localhost:4173
 ```
 
 See [AGENTS.md](./AGENTS.md), [OPERATIONAL_STATE.md](./OPERATIONAL_STATE.md), and [VALIDATION_REPORT.md](./VALIDATION_REPORT.md) for architecture, provenance, and validation evidence.

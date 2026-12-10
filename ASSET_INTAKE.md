@@ -18,8 +18,8 @@ This ledger tracks every donor source, asset comparison, verification status, `C
 |---|---|---|---|
 | `westkitty/Starsilk-The-Living-All` | `eff7a04aa94de49079baf92ceade01fbf8cfa2a0` | Author-owned Starsilk project (`private` package; same owner/studio) | `012_vortenbray.glb`, `public/draxis/registry.json`, `src/visual/*`, `src/draxis/*`, `src/scene/spacecraftMeshes.ts` design language |
 | `westkitty/Starsilk_Character_Dossier` | `a3f6a32dd86da4054d6dbd6334a6408e7398e84` | Author-owned governing lore | `src/canon/invariants.json`, `src/chronology/events.json` |
-| `westkitty/Heliocide_Viewer` | `77199d62445f038b8eacad85639067bb0e609a37` | Author-owned Starsilk project | `CANON.md`, star collapse / lensing / starless Siege Wall concepts (scheduled M5) |
-| `westkitty/Heliocide_Viewer_dexgpt` | `c8190b177e279c864f4f0460a9c4f65de7aa3606` | Author-owned Starsilk project | Compact timeline/shader comparison (scheduled M5) |
+| `westkitty/Heliocide_Viewer` | `77199d62445f038b8eacad85639067bb0e609a37` | Author-owned Starsilk project | `CANON.md`, star collapse / lensing / starless Siege Wall concepts (integrated M5) |
+| `westkitty/Heliocide_Viewer_dexgpt` | `c8190b177e279c864f4f0460a9c4f65de7aa3606` | Author-owned Starsilk project | Compact timeline/shader comparison (integrated M5) |
 | `westkitty/Drakken_Lineage` | `3b4091664ef3acf6c7e9ac92f9a4f61ef9439340` | Author-owned canonical strain registry | Family/canon-tier taxonomy (58 strains + Origin entities + variants) |
 | `westkitty/the-sixth-month-orbital-tomb` | `083ab8b8544fde06cc93867749e0e2b25916d3c1` | Author-owned Three.js project | Structural separation VFX & touch gesture disambiguation techniques |
 | `westkitty/3js-VFX-platform` | `674d8523292a13aef843133db8d71fa6a6fe4d94` | Author-owned Three.js VFX library | Pooled multi-stage damage & beam patterns |
@@ -31,7 +31,7 @@ This ledger tracks every donor source, asset comparison, verification status, `C
 
 ### 3.1 `012_vortenbray.glb` (Sector Te Centerpiece)
 - **Source**: `Starsilk-The-Living-All@eff7a04aa94de49079baf92ceade01fbf8cfa2a0:public/models/drakken/012_vortenbray.glb`
-- **Status**: `BYTES_VERIFIED` -> `INTEGRATED` (pending WebGL2 runtime pass in M1)
+- **Status**: `BYTES_VERIFIED` -> `RUNTIME_PASS` (verified in WebGL2 across M1–M7)
 - **Bytes**: `7,626,940`
 - **Source & Runtime SHA-256**: `8caa2f3e45b39f127724b859306e746c1ef44706925fea5193c96f85116c4829` (byte-identical)
 - **glTF Inspection**: glTF 2.0 (`Khronos glTF Blender I/O v5.2.41`), root `VB_Rig`, 21 nodes, 16 skinned meshes (`VB_CloudCrown`, `VB_Core_Eye`, `VB_Core_Glow`, `VB_GoldFilament_*`, `VB_LayerA..C_Strand*`, `VB_Trumpet_Inner`, `VB_Trumpet_Outer`), 9 materials (`KHR_materials_emissive_strength`), 80,894 triangles, 0 embedded animations, 0 `CONTEXT_*` nodes.

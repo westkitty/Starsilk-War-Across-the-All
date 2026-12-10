@@ -30,5 +30,5 @@
 - **`[1]` Observatory**: Ground/terrace perspective anchoring astronomical scale (mouse/touch drag look, wheel FOV zoom).
 - **`[2]` Fleet Command**: High tactical camera with WASD/arrow/right-drag pan, orbit, scroll zoom, left-click & drag-marquee selection, right-click context orders.
 - **`[3]` Free Cinematic**: Smooth 6-DOF free flight (`WASD`, `Q/E`, mouse look, `F` focus/follow target or wreckage chunk).
-- **`[4]` Cosmological Observation** *(Aureal/Hal'Ven aftermath, M5)*: Wide galactic-scale view showing starless Siege Wall vs labelled schematic toggle.
+- **`[4]` Cosmological Observation** *(Aureal/Hal'Ven aftermath)*: Wide galactic-scale view showing starless Siege Wall vs labelled schematic toggle.
 - **HUD Shortcuts**: `H` Hide HUD, `P` Pressure/Hazard Overlay, `Space` Pause simulation (camera stays free!), `R` Restart scenario, `Shift+D` Developer Diagnostics.
