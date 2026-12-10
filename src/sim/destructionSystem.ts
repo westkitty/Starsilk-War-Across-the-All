@@ -99,10 +99,20 @@ export function applyVesselDamage(
     vessel.deletionCause = 'conventional';
     state.destroyedConventional++;
     if (vessel.vesselClass === 'evac_liner' || vessel.vesselClass === 'freighter') {
-      state.objective.lostTransports++;
+      if (state.theater === 'aureal-gate') {
+        state.aureal.lostRescueShips++;
+      } else {
+        state.objective.lostTransports++;
+      }
     }
-    if (state.theater === 'pharos' && vessel.vesselClass === 'defense_platform' && vessel.faction === 'drakken') {
-      state.objective.hardpointsSuppressed++;
+    if (
+      (state.theater === 'pharos' || state.theater === 'aureal-gate') &&
+      vessel.vesselClass === 'defense_platform' &&
+      vessel.faction === 'drakken'
+    ) {
+      if (state.theater === 'pharos') {
+        state.objective.hardpointsSuppressed++;
+      }
       spawnChunksForVessel(state, vessel, ['spine_aft', 'citadel'], rng, 0.95);
       state.recentEvents.push({
         id: state.nextId++,

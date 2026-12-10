@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OBSERVATORY_SITE } from '../sim/environmentFieldCpu';
 
-export type CameraModeId = 'observatory' | 'command' | 'free';
+export type CameraModeId = 'observatory' | 'command' | 'free' | 'cosmological';
 
 export interface CameraSelectionBox {
   active: boolean;
@@ -34,6 +34,12 @@ export class MultiScaleCameraRig {
   private freeYaw = 0.35;
   private freePitch = -0.06;
 
+  // Cosmological Observation wide-scale orbit state
+  private readonly cosmoTarget = new THREE.Vector3(0, 1240, -2800);
+  private cosmoYaw = 0.38;
+  private cosmoPitch = 0.24;
+  private cosmoDist = 5200;
+
   public setTheater(theater: 'sector-te' | 'pharos' | 'aureal-gate', obsPos?: { x: number; y: number; z: number }): void {
     this.activeTheater = theater;
     const site = obsPos ?? OBSERVATORY_SITE;
@@ -49,6 +55,25 @@ export class MultiScaleCameraRig {
       this.freePos.set(760, 1460, 1380);
       this.freeYaw = 0.42;
       this.freePitch = -0.08;
+      this.cosmoTarget.set(0, 1200, -420);
+      this.cosmoYaw = -0.35;
+      this.cosmoPitch = 0.22;
+      this.cosmoDist = 4200;
+    } else if (theater === 'aureal-gate') {
+      this.obsYaw = 0.0;
+      this.obsPitch = 0.01;
+      this.obsFov = 58;
+      this.cmdTarget.set(0, 1200, -380);
+      this.cmdYaw = 0.24;
+      this.cmdPitch = 0.34;
+      this.cmdDist = 2600;
+      this.freePos.set(680, 1520, 1480);
+      this.freeYaw = 0.36;
+      this.freePitch = -0.07;
+      this.cosmoTarget.set(0, 1240, -2800);
+      this.cosmoYaw = 0.38;
+      this.cosmoPitch = 0.24;
+      this.cosmoDist = 5200;
     } else {
       this.obsYaw = 0.08;
       this.obsPitch = 0.25;
@@ -60,6 +85,10 @@ export class MultiScaleCameraRig {
       this.freePos.set(480, 1540, 1380);
       this.freeYaw = 0.35;
       this.freePitch = -0.06;
+      this.cosmoTarget.set(0, 1320, -200);
+      this.cosmoYaw = 0.22;
+      this.cosmoPitch = 0.32;
+      this.cosmoDist = 4200;
     }
     this.snapToMode(this.mode);
   }
@@ -124,6 +153,19 @@ export class MultiScaleCameraRig {
     return { pos: this.freePos.clone(), quat, fov: 54 };
   }
 
+  private getCosmologicalPose(): { pos: THREE.Vector3; quat: THREE.Quaternion; fov: number } {
+    const cosP = Math.cos(this.cosmoPitch);
+    const sinP = Math.sin(this.cosmoPitch);
+    const pos = new THREE.Vector3(
+      this.cosmoTarget.x + Math.sin(this.cosmoYaw) * cosP * this.cosmoDist,
+      this.cosmoTarget.y + sinP * this.cosmoDist,
+      this.cosmoTarget.z + Math.cos(this.cosmoYaw) * cosP * this.cosmoDist,
+    );
+    const m = new THREE.Matrix4().lookAt(pos, this.cosmoTarget, new THREE.Vector3(0, 1, 0));
+    const quat = new THREE.Quaternion().setFromRotationMatrix(m);
+    return { pos, quat, fov: 66 };
+  }
+
   public setMode(mode: CameraModeId, immediate = false): void {
     if (this.mode === mode && !immediate) return;
     if (immediate) {
@@ -146,7 +188,9 @@ export class MultiScaleCameraRig {
         ? this.getObservatoryPose()
         : mode === 'command'
           ? this.getCommandPose()
-          : this.getFreePose();
+          : mode === 'cosmological'
+            ? this.getCosmologicalPose()
+            : this.getFreePose();
     this.camera.position.copy(pose.pos);
     this.camera.quaternion.copy(pose.quat);
     this.camera.fov = pose.fov;
@@ -162,6 +206,9 @@ export class MultiScaleCameraRig {
     } else if (this.mode === 'command') {
       this.cmdTarget.copy(target);
       this.cmdDist = Math.min(1800, offset.length() * 1.4);
+    } else if (this.mode === 'cosmological') {
+      this.cosmoTarget.copy(target);
+      this.cosmoDist = Math.max(1800, Math.min(6800, offset.length() * 2.2));
     } else {
       this.freePos.copy(target).add(offset);
       const dir = target.clone().sub(this.freePos).normalize();
@@ -177,6 +224,10 @@ export class MultiScaleCameraRig {
         this.obsYaw = 0.08;
         this.obsPitch = 0.05;
         this.obsFov = 62;
+      } else if (this.activeTheater === 'aureal-gate') {
+        this.obsYaw = 0.0;
+        this.obsPitch = 0.01;
+        this.obsFov = 58;
       } else {
         this.obsYaw = 0.08;
         this.obsPitch = 0.25;
@@ -188,17 +239,43 @@ export class MultiScaleCameraRig {
         this.cmdYaw = -0.22;
         this.cmdPitch = 0.36;
         this.cmdDist = 2550;
+      } else if (this.activeTheater === 'aureal-gate') {
+        this.cmdTarget.set(0, 1200, -380);
+        this.cmdYaw = 0.24;
+        this.cmdPitch = 0.34;
+        this.cmdDist = 2600;
       } else {
         this.cmdTarget.set(0, 1280, 120);
         this.cmdYaw = 0.12;
         this.cmdPitch = 0.52;
         this.cmdDist = 2350;
       }
+    } else if (this.mode === 'cosmological') {
+      if (this.activeTheater === 'aureal-gate') {
+        this.cosmoTarget.set(0, 1240, -2800);
+        this.cosmoYaw = 0.38;
+        this.cosmoPitch = 0.24;
+        this.cosmoDist = 5200;
+      } else if (this.activeTheater === 'pharos') {
+        this.cosmoTarget.set(0, 1200, -420);
+        this.cosmoYaw = -0.35;
+        this.cosmoPitch = 0.22;
+        this.cosmoDist = 4200;
+      } else {
+        this.cosmoTarget.set(0, 1320, -200);
+        this.cosmoYaw = 0.22;
+        this.cosmoPitch = 0.32;
+        this.cosmoDist = 4200;
+      }
     } else {
       if (this.activeTheater === 'pharos') {
         this.freePos.set(760, 1460, 1380);
         this.freeYaw = 0.42;
         this.freePitch = -0.08;
+      } else if (this.activeTheater === 'aureal-gate') {
+        this.freePos.set(680, 1520, 1480);
+        this.freeYaw = 0.36;
+        this.freePitch = -0.07;
       } else {
         this.freePos.set(480, 1540, 1380);
         this.freeYaw = 0.35;
@@ -228,6 +305,16 @@ export class MultiScaleCameraRig {
       if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) this.cmdTarget.addScaledVector(fwd, -moveSpeed);
       if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) this.cmdTarget.addScaledVector(right, moveSpeed);
       if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) this.cmdTarget.addScaledVector(right, -moveSpeed);
+    } else if (this.mode === 'cosmological') {
+      const cosmoSpeed = 1650 * dt;
+      fwd.y = 0;
+      if (fwd.lengthSq() > 1e-6) fwd.normalize();
+      right.y = 0;
+      if (right.lengthSq() > 1e-6) right.normalize();
+      if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) this.cosmoTarget.addScaledVector(fwd, cosmoSpeed);
+      if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) this.cosmoTarget.addScaledVector(fwd, -cosmoSpeed);
+      if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) this.cosmoTarget.addScaledVector(right, cosmoSpeed);
+      if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) this.cosmoTarget.addScaledVector(right, -cosmoSpeed);
     } else if (this.mode === 'free') {
       if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) {
         this.followTarget = null;
@@ -260,7 +347,9 @@ export class MultiScaleCameraRig {
         ? this.getObservatoryPose()
         : this.mode === 'command'
           ? this.getCommandPose()
-          : this.getFreePose();
+          : this.mode === 'cosmological'
+            ? this.getCosmologicalPose()
+            : this.getFreePose();
 
     if (this.transitionT < 1.0) {
       this.transitionT = Math.min(1.0, this.transitionT + dt / 0.65);
@@ -322,6 +411,9 @@ export class MultiScaleCameraRig {
       } else if (this.mode === 'command' && (this.dragButton === 2 || this.dragButton === 1)) {
         this.cmdYaw -= dx * sens;
         this.cmdPitch = THREE.MathUtils.clamp(this.cmdPitch + dy * sens, 0.14, 1.38);
+      } else if (this.mode === 'cosmological') {
+        this.cosmoYaw -= dx * sens;
+        this.cosmoPitch = THREE.MathUtils.clamp(this.cosmoPitch + dy * sens, -0.55, 1.25);
       } else if (this.mode === 'free') {
         this.freeYaw -= dx * sens;
         this.freePitch = THREE.MathUtils.clamp(this.freePitch - dy * sens, -1.42, 1.42);
@@ -361,6 +453,8 @@ export class MultiScaleCameraRig {
         this.obsFov = THREE.MathUtils.clamp(this.obsFov + e.deltaY * 0.03, 22, 78);
       } else if (this.mode === 'command') {
         this.cmdDist = THREE.MathUtils.clamp(this.cmdDist * (1 + e.deltaY * 0.0009), 420, 4800);
+      } else if (this.mode === 'cosmological') {
+        this.cosmoDist = THREE.MathUtils.clamp(this.cosmoDist * (1 + e.deltaY * 0.0009), 1200, 8500);
       } else {
         this.freeSpeed = THREE.MathUtils.clamp(this.freeSpeed * (1 - e.deltaY * 0.0007), 120, 2200);
       }
@@ -394,6 +488,9 @@ export class MultiScaleCameraRig {
         } else if (this.mode === 'command') {
           this.cmdYaw -= dx * sens;
           this.cmdPitch = THREE.MathUtils.clamp(this.cmdPitch + dy * sens, 0.14, 1.38);
+        } else if (this.mode === 'cosmological') {
+          this.cosmoYaw -= dx * sens;
+          this.cosmoPitch = THREE.MathUtils.clamp(this.cosmoPitch + dy * sens, -0.55, 1.25);
         } else {
           this.freeYaw -= dx * sens;
           this.freePitch = THREE.MathUtils.clamp(this.freePitch - dy * sens, -1.42, 1.42);
@@ -407,6 +504,8 @@ export class MultiScaleCameraRig {
         this.touchDist = nd;
         if (this.mode === 'command') {
           this.cmdDist = THREE.MathUtils.clamp(this.cmdDist * (1 + delta * 0.003), 420, 4800);
+        } else if (this.mode === 'cosmological') {
+          this.cosmoDist = THREE.MathUtils.clamp(this.cosmoDist * (1 + delta * 0.003), 1200, 8500);
         } else if (this.mode === 'observatory') {
           this.obsFov = THREE.MathUtils.clamp(this.obsFov + delta * 0.08, 22, 78);
         }

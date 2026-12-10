@@ -154,6 +154,30 @@ button.hud-btn.active {
   color: #ffffff;
 }
 
+.hud-witness-banner {
+  display: none;
+  align-self: center;
+  padding: 5px 12px;
+  background: rgba(6, 16, 30, 0.88);
+  border: 1px solid rgba(0, 216, 255, 0.55);
+  border-radius: 4px;
+  color: #7ee8ff;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-align: center;
+  pointer-events: none;
+}
+
+.hud-witness-banner.visible {
+  display: block;
+}
+
+.hud-witness-banner.schematic {
+  border-color: rgba(255, 190, 92, 0.72);
+  color: #ffd37d;
+}
+
 .hud-objective {
   pointer-events: auto;
   align-self: flex-end;

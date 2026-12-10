@@ -39,6 +39,7 @@ export class TacticalHud {
   private readonly adaptiveBtn: HTMLButtonElement;
   private readonly theaterSel: HTMLSelectElement;
   private readonly theaterPillEl: HTMLSpanElement;
+  private readonly witnessBannerEl: HTMLDivElement;
   private readonly camBtns = new Map<CameraModeId, HTMLButtonElement>();
   private readonly pauseBtn: HTMLButtonElement;
   private readonly overlayBtn: HTMLButtonElement;
@@ -47,6 +48,7 @@ export class TacticalHud {
   private blosBtn!: HTMLButtonElement;
 
   private hudHidden = false;
+  private overlayActive = false;
   private diagOpen = false;
   private helpOpen = false;
   private aftermathDismissed = false;
@@ -83,7 +85,7 @@ export class TacticalHud {
     brandSpan.textContent = 'STARSILK: WAR ACROSS THE ALL';
     const devPill = document.createElement('span');
     devPill.className = 'dev-pill';
-    devPill.textContent = 'M4 MULTI-THEATER BUILD';
+    devPill.textContent = 'M5 THREE-THEATER BUILD';
 
     this.theaterSel = document.createElement('select');
     this.theaterSel.className = 'hud-select';
@@ -91,6 +93,7 @@ export class TacticalHud {
     for (const [val, label] of [
       ['sector-te', 'Sector Te (Undated)'],
       ['pharos', 'Pharos (Year 121)'],
+      ['aureal-gate', "Aureal Gate / Hal'Ven (Year 170)"],
     ] as const) {
       const opt = document.createElement('option');
       opt.value = val;
@@ -112,6 +115,7 @@ export class TacticalHud {
       { id: 'observatory', label: '[1] Observatory' },
       { id: 'command', label: '[2] Command' },
       { id: 'free', label: '[3] Free' },
+      { id: 'cosmological', label: '[4] Cosmo' },
     ];
     for (const cm of camModes) {
       const btn = document.createElement('button');
@@ -184,6 +188,10 @@ export class TacticalHud {
     topbar.append(leftStrip, rightStrip);
     topStack.appendChild(topbar);
 
+    this.witnessBannerEl = document.createElement('div');
+    this.witnessBannerEl.className = 'hud-witness-banner';
+    topStack.appendChild(this.witnessBannerEl);
+
     // Objective & Telemetry Card (flows directly beneath topbar — never overlaps)
     this.objEl = document.createElement('div');
     this.objEl.className = 'hud-objective';
@@ -195,11 +203,11 @@ export class TacticalHud {
     this.helpEl.innerHTML = `
       <div style="font-weight:700;color:#69d2ff;">CONTROLS &amp; COMMANDS</div>
       <div class="help-list">
-        <span class="help-key">1 / 2 / 3</span><span>Observatory / Fleet Command / Free Camera</span>
+        <span class="help-key">1 / 2 / 3 / 4</span><span>Observatory / Command / Free / Cosmological</span>
         <span class="help-key">WASD / QE</span><span>Pan / Ascend &amp; Descend</span>
         <span class="help-key">LMB Drag</span><span>Select / Marquee Squadron (Shift+LMB Add)</span>
         <span class="help-key">RMB</span><span>Order Selected Units / Orbit Command Cam</span>
-        <span class="help-key">P / H / F</span><span>Pressure Contours / Hide HUD / Focus Unit</span>
+        <span class="help-key">P / H / F</span><span>Overlay (Pressure/Vectors/Schematic) / Hide HUD / Focus Unit</span>
         <span class="help-key">Space / R</span><span>Pause Sim (Cameras stay live) / Restart</span>
         <span class="help-key">Shift+D</span><span>Open Performance &amp; Fracture Diagnostics</span>
       </div>
@@ -323,16 +331,27 @@ export class TacticalHud {
   }
 
   public setOverlayActive(active: boolean): void {
+    this.overlayActive = active;
     this.overlayBtn.classList.toggle('active', active);
+  }
+
+  public getWitnessBannerText(): string {
+    return this.witnessBannerEl.classList.contains('visible') ? (this.witnessBannerEl.textContent ?? '') : '';
   }
 
   public setTheaterValue(theater: TheaterId): void {
     this.theaterSel.value = theater;
     this.theaterPillEl.textContent =
-      theater === 'pharos' ? 'Pharos · Year 121 · Ruby Eclipse' : 'Sector Te · Undated Incident';
-    this.overlayBtn.textContent = theater === 'pharos' ? 'Vectors (P)' : 'Pressure (P)';
-    this.g5Btn.textContent = theater === 'pharos' ? 'G5 Reserve' : 'G5 Evac';
-    this.blosBtn.style.display = theater === 'pharos' ? 'none' : '';
+      theater === 'pharos'
+        ? 'Pharos · Year 121 · Ruby Eclipse'
+        : theater === 'aureal-gate'
+          ? "Aureal Gate · Hal'Ven · Year 170"
+          : 'Sector Te · Undated Incident';
+    this.overlayBtn.textContent =
+      theater === 'pharos' ? 'Vectors (P)' : theater === 'aureal-gate' ? 'Schematic (P)' : 'Pressure (P)';
+    this.g5Btn.textContent =
+      theater === 'pharos' ? 'G5 Reserve' : theater === 'aureal-gate' ? 'G5 Rescue' : 'G5 Evac';
+    this.blosBtn.style.display = theater === 'sector-te' ? '' : 'none';
   }
 
   public setQualityValue(preset: QualityPresetId): void {
@@ -409,8 +428,49 @@ export class TacticalHud {
       `;
     }
 
+    const aurealPhaseLabel =
+      sim.aureal.phase === 'conventional'
+        ? 'CONVENTIONAL'
+        : sim.aureal.phase === 'weaponization'
+          ? 'STARSILK WEAPONIZED'
+          : sim.aureal.phase === 'halven_extraction'
+            ? "HAL'VEN EXTRACTION"
+            : sim.aureal.phase === 'heliocide_collapse'
+              ? 'HELIOCIDE COLLAPSE'
+              : sim.aureal.siegeWallProgress >= 0.75
+                ? 'CONTAINMENT ACHIEVED'
+                : 'SIEGE WALL';
+
+    if (sim.theater === 'aureal-gate') {
+      if (this.overlayActive) {
+        this.witnessBannerEl.textContent = 'STRATEGIC CONTAINMENT SCHEMATIC — ANALYTICAL OVERLAY (NOT PHYSICAL SPACE)';
+        this.witnessBannerEl.className = 'hud-witness-banner visible schematic';
+      } else {
+        this.witnessBannerEl.textContent = sim.aureal.historicalStatusLine;
+        this.witnessBannerEl.className = 'hud-witness-banner visible';
+      }
+    } else {
+      this.witnessBannerEl.textContent = '';
+      this.witnessBannerEl.className = 'hud-witness-banner';
+    }
+
     const vbPhase = sim.vortenbray.semantic.toUpperCase();
-    if (sim.theater === 'pharos') {
+    if (sim.theater === 'aureal-gate') {
+      const lossColor = sim.aureal.lostRescueShips > 5 ? '#ff6b57' : '#ffbe5c';
+      const sensorPct = Math.round((1 - sim.aureal.sensorDegradation) * 100);
+      const sensorColor = sensorPct < 45 ? '#ffbe5c' : '#69d2ff';
+      this.objEl.innerHTML = `
+        <div class="obj-grid">
+          <div class="obj-row"><span>Emergency Rescue</span><span class="obj-val">${sim.aureal.rescuedCount} / ${sim.aureal.rescueTarget}</span></div>
+          <div class="obj-row"><span>Rescue Lost</span><span class="obj-val" style="color:${lossColor}">${sim.aureal.lostRescueShips} / ${sim.aureal.maxLostRescueShips}</span></div>
+          <div class="obj-row"><span>Active Sim Vessels</span><span class="obj-val">${tel.activeSimulatedVessels}</span></div>
+          <div class="obj-row"><span>Phase</span><span class="obj-val">${aurealPhaseLabel}</span></div>
+          <div class="obj-row"><span>Sensor Integrity</span><span class="obj-val" style="color:${sensorColor}">${sensorPct}%</span></div>
+        </div>
+        ${capStripHtml}
+        <div class="obj-note">${sim.objective.outcomeNote}</div>
+      `;
+    } else if (sim.theater === 'pharos') {
       const capLossColor = sim.objective.capitalsLost >= 3 ? '#ff6b57' : '#ffbe5c';
       this.objEl.innerHTML = `
         <div class="obj-grid">
@@ -439,9 +499,11 @@ export class TacticalHud {
 
     if (this.diagOpen) {
       const diagTheaterRow =
-        sim.theater === 'pharos'
-          ? `<span>Forward Node</span><span>Active · Year 121</span>`
-          : `<span>Vortenbray</span><span>${renderStats.vortenbrayStatus}</span>`;
+        sim.theater === 'aureal-gate'
+          ? `<span>Hal'Ven / Wall</span><span>${aurealPhaseLabel} · ${Math.round(sim.aureal.siegeWallProgress * 100)}%</span>`
+          : sim.theater === 'pharos'
+            ? `<span>Forward Node</span><span>Active · Year 121</span>`
+            : `<span>Vortenbray</span><span>${renderStats.vortenbrayStatus}</span>`;
       this.diagBodyEl.innerHTML = `
         <span>FPS</span><span>${renderStats.fps.toFixed(1)}</span>
         <span>Frame p50 / p95</span><span>${renderStats.p50Ms} / ${renderStats.p95Ms} ms</span>
@@ -475,8 +537,19 @@ export class TacticalHud {
     if (sim.objective.status !== 'active' && !this.aftermathDismissed) {
       this.aftermathEl.classList.add('open');
       const statsHtml =
-        aftermath.theater === 'pharos'
+        aftermath.theater === 'aureal-gate'
           ? `
+          <span>Emergency Rescued</span><strong>${aftermath.rescuedVessels}</strong>
+          <span>Rescue Lost</span><strong>${sim.aureal.lostRescueShips} / ${sim.aureal.maxLostRescueShips}</strong>
+          <span>Surviving Vessels</span><strong>${aftermath.survivingVessels} / ${aftermath.totalInitialVessels}</strong>
+          <span>Surviving Capitals</span><strong>${aftermath.survivingCapitals}</strong>
+          <span>Conventional Destroyed</span><strong>${aftermath.destroyedConventional}</strong>
+          <span>Containment Status</span><strong>${aftermath.containmentAchieved ? 'CONTAINMENT ACHIEVED' : 'IN PROGRESS'}</strong>
+          <span>Elapsed Time</span><strong>${aftermath.elapsedSeconds.toFixed(1)}s</strong>
+          <span>Historical Era</span><strong>${aftermath.historicalDateLabel}</strong>
+        `
+          : aftermath.theater === 'pharos'
+            ? `
           <span>Hardpoints Suppressed</span><strong>${aftermath.hardpointsSuppressed} / ${aftermath.hardpointsTotal}</strong>
           <span>Capitals Lost</span><strong>${aftermath.capitalsLost}</strong>
           <span>Surviving Vessels</span><strong>${aftermath.survivingVessels} / ${aftermath.totalInitialVessels}</strong>
@@ -486,7 +559,7 @@ export class TacticalHud {
           <span>Elapsed Time</span><strong>${aftermath.elapsedSeconds.toFixed(1)}s</strong>
           <span>Historical Era</span><strong>${aftermath.historicalDateLabel}</strong>
         `
-          : `
+            : `
           <span>Evacuated Transports</span><strong>${aftermath.evacuatedTransports}</strong>
           <span>Transports Lost</span><strong>${aftermath.lostTransports}</strong>
           <span>Surviving Vessels</span><strong>${aftermath.survivingVessels} / ${aftermath.totalInitialVessels}</strong>

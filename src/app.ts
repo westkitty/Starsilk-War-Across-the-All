@@ -6,13 +6,18 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
 import { SimulationEngine, FIXED_DT } from './sim/simulationEngine';
-import type { FormationType, OrderType, TheaterId } from './sim/types';
+import type { AurealPhaseId, FormationType, OrderType, TheaterId } from './sim/types';
 import { OBSERVATORY_SITE } from './sim/environmentFieldCpu';
 import {
   PHAROS_ECLIPSE_POS,
   PHAROS_NODE_CENTER,
   PHAROS_OBSERVATORY_SITE,
 } from './sim/pharosSystem';
+import {
+  AUREAL_GATE_CENTER,
+  AUREAL_OBSERVATORY_SITE,
+  AUREAL_STAR_POS,
+} from './sim/aurealSystem';
 import { StellarLightRig } from './visual/lightRig';
 import { EnvironmentField, setActiveEnvironmentField } from './visual/environmentField';
 import { SpatialEventBus, CameraTrauma } from './visual/eventBus';
@@ -26,6 +31,8 @@ import { createSectorTeTerrainAndObservatory } from './theaters/sectorTe/terrain
 import { createSectorTeLivingSky } from './theaters/sectorTe/livingSky';
 import { createPharosRubyEclipseSky } from './theaters/pharos/rubyEclipseSky';
 import { createPharosForwardNode } from './theaters/pharos/forwardNode';
+import { createAurealGateStructure } from './theaters/aurealGate/aurealGateStructure';
+import { createHalvenHeliocideSky } from './theaters/aurealGate/halvenHeliocideSky';
 import { createFleetVisualEngine } from './combat/spacecraftFactory';
 import { MultiScaleCameraRig, type CameraModeId } from './camera/cameraRig';
 import { TacticalHud } from './ui/hud';
@@ -54,6 +61,8 @@ export class StarsilkApp {
   private sky: ReturnType<typeof createSectorTeLivingSky> | null = null;
   private pharosSky: ReturnType<typeof createPharosRubyEclipseSky> | null = null;
   private pharosNode: ReturnType<typeof createPharosForwardNode> | null = null;
+  private aurealGate: ReturnType<typeof createAurealGateStructure> | null = null;
+  private aurealSky: ReturnType<typeof createHalvenHeliocideSky> | null = null;
   private readonly fleetVisual: ReturnType<typeof createFleetVisualEngine>;
   private readonly cameraRig: MultiScaleCameraRig;
   private readonly hud: TacticalHud;
@@ -235,6 +244,7 @@ export class StarsilkApp {
       if (e.code === 'Digit1' && !e.shiftKey) this.cameraRig.setMode('observatory');
       else if (e.code === 'Digit2' && !e.shiftKey) this.cameraRig.setMode('command');
       else if (e.code === 'Digit3' && !e.shiftKey) this.cameraRig.setMode('free');
+      else if (e.code === 'Digit4' && !e.shiftKey) this.cameraRig.setMode('cosmological');
       else if (e.code === 'Space') {
         e.preventDefault();
         this.paused = !this.paused;
@@ -274,6 +284,13 @@ export class StarsilkApp {
       this.cameraRig.focusPoint(
         new THREE.Vector3(PHAROS_NODE_CENTER.x, PHAROS_NODE_CENTER.y, PHAROS_NODE_CENTER.z),
         new THREE.Vector3(720, 220, 1180),
+      );
+      return;
+    }
+    if (this.activeTheater === 'aureal-gate') {
+      this.cameraRig.focusPoint(
+        new THREE.Vector3(AUREAL_GATE_CENTER.x, AUREAL_GATE_CENTER.y, AUREAL_GATE_CENTER.z),
+        new THREE.Vector3(680, 260, 1280),
       );
       return;
     }
@@ -337,6 +354,31 @@ export class StarsilkApp {
       this.sim.selectControlGroup(1);
     }
     const finalIds = [...this.sim.state.selectedIds];
+    if (this.activeTheater === 'aureal-gate') {
+      let target = { x: 0, y: 1200, z: 320 };
+      if (order === 'attack') {
+        const refVessel = this.sim.state.vessels.find((v) => v.id === finalIds[0]);
+        let bestTarget = null;
+        let bestDSq = Infinity;
+        for (const v of this.sim.state.vessels) {
+          if (v.faction === 'drakken' && v.alive) {
+            const dx = v.position.x - (refVessel?.position.x ?? 0);
+            const dy = v.position.y - (refVessel?.position.y ?? 1200);
+            const dz = v.position.z - (refVessel?.position.z ?? 600);
+            const dSq = dx * dx + dy * dy + dz * dz;
+            if (dSq < bestDSq) {
+              bestDSq = dSq;
+              bestTarget = v;
+            }
+          }
+        }
+        target = bestTarget ? { ...bestTarget.position } : { ...AUREAL_GATE_CENTER };
+      } else if (order === 'retreat') {
+        target = { x: 0, y: 1220, z: 2040 };
+      }
+      this.sim.issueOrder(finalIds, order, target);
+      return;
+    }
     if (this.activeTheater === 'pharos') {
       let target = { x: 0, y: 1240, z: 480 };
       if (order === 'attack') {
@@ -399,6 +441,16 @@ export class StarsilkApp {
       this.pharosNode.dispose();
       this.pharosNode = null;
     }
+    if (this.aurealGate) {
+      this.scene.remove(this.aurealGate.group);
+      this.aurealGate.dispose();
+      this.aurealGate = null;
+    }
+    if (this.aurealSky) {
+      this.scene.remove(this.aurealSky.group);
+      this.aurealSky.dispose();
+      this.aurealSky = null;
+    }
 
     this.activeTheater = theater;
     this.sim.reset(seed, theater, this.sim.state.mode);
@@ -409,7 +461,50 @@ export class StarsilkApp {
     this.hud.resetAftermath();
     this.hud.setTheaterValue(theater);
 
-    if (theater === 'pharos') {
+    if (theater === 'aureal-gate') {
+      this.vortenbrayCarrier.visible = false;
+      this.vortenbrayEffects.creatureLocalGroup.visible = false;
+      this.vortenbrayEffects.worldSpaceGroup.visible = false;
+      this.scene.fog = new THREE.FogExp2(0x040712, 0.000018);
+
+      this.lightRig.setStars([
+        {
+          position: new THREE.Vector3(AUREAL_STAR_POS.x, AUREAL_STAR_POS.y, AUREAL_STAR_POS.z),
+          color: new THREE.Color(0xffe4ad),
+          radius: 620,
+          intensity: 2.0,
+        },
+        {
+          position: new THREE.Vector3(AUREAL_GATE_CENTER.x, AUREAL_GATE_CENTER.y, AUREAL_GATE_CENTER.z),
+          color: new THREE.Color(0x52c8ff),
+          radius: 340,
+          intensity: 0.72,
+        },
+        {
+          position: new THREE.Vector3(4600, 2900, 3400),
+          color: new THREE.Color(0x7ca6ff),
+          radius: 420,
+          intensity: 0.52,
+        },
+      ]);
+      this.lightRig.setOccluders([]);
+
+      this.sunLight.color.setHex(0xffe7b8);
+      this.sunLight.intensity = 1.9;
+      this.sunLight.position.set(AUREAL_STAR_POS.x, AUREAL_STAR_POS.y, AUREAL_STAR_POS.z);
+      this.hemiLight.color.setHex(0x5c80cc);
+      this.hemiLight.groundColor.setHex(0x0c1124);
+      this.hemiLight.intensity = 0.78;
+      this.rimLight.color.setHex(0x58c6ff);
+      this.rimLight.intensity = 0.62;
+      this.rimLight.position.set(-1600, 1400, 2600);
+
+      this.aurealSky = createHalvenHeliocideSky();
+      this.aurealGate = createAurealGateStructure(this.lightRig);
+      this.aurealSky.setSchematicVisible(this.pressureOverlayVisible);
+      this.scene.add(this.aurealSky.group, this.aurealGate.group);
+      this.cameraRig.setTheater('aureal-gate', AUREAL_OBSERVATORY_SITE);
+    } else if (theater === 'pharos') {
       this.vortenbrayCarrier.visible = false;
       this.vortenbrayEffects.creatureLocalGroup.visible = false;
       this.vortenbrayEffects.worldSpaceGroup.visible = false;
@@ -498,6 +593,7 @@ export class StarsilkApp {
     this.pressureOverlayVisible = visible;
     this.sky?.setPressureOverlayVisible(visible);
     this.pharosSky?.setOverlayVisible(visible);
+    this.aurealSky?.setSchematicVisible(visible);
     this.hud.setOverlayActive(visible);
   }
 
@@ -558,6 +654,16 @@ export class StarsilkApp {
         this.activeWaveColor.setHex(col);
         this.activeWaveIntensity = 0.85;
         this.trauma.add(0.2);
+      } else if (ev.kind === 'starsilk_weaponization' || ev.kind === 'heliocide_collapse') {
+        const col = ev.kind === 'starsilk_weaponization' ? 0x00f0ff : 0xffaa33;
+        this.eventBus.publish({ type: 'drakken_action', origin, energy: ev.energy, radius: ev.radius, propagationSpeed: 2800, color: col });
+        this.activeFlashColor.setHex(col);
+        this.activeFlashIntensity = Math.min(0.14, Math.max(this.activeFlashIntensity, 0.13));
+        this.activeWaveOrigin.copy(origin);
+        this.activeWaveRadius = 10;
+        this.activeWaveColor.setHex(col);
+        this.activeWaveIntensity = 0.85;
+        this.trauma.add(ev.kind === 'heliocide_collapse' ? 0.34 : 0.24);
       } else if (ev.kind === 'debris_cloud_entry') {
         this.lightRig.submitEmitter(origin, 0xff6e24, 2.8, 1650);
       }
@@ -576,7 +682,34 @@ export class StarsilkApp {
     this.cameraRig.update(rawDt);
 
     const lenses: ScreenLens[] = [];
-    if (this.activeTheater === 'pharos') {
+    if (this.activeTheater === 'aureal-gate') {
+      const a = this.sim.state.aureal;
+      this.aurealSky?.update(this.sim.state.simTime, this.sim.state, this.camera.position);
+      this.aurealGate?.update(this.sim.state.simTime, this.sim.state);
+
+      const collapseFade = 1 - a.collapseProgress * 0.72 - a.siegeWallProgress * 0.16;
+      this.sunLight.intensity = Math.max(0.28, 1.9 * collapseFade + a.weaponizationProgress * 0.18);
+      if (a.phase === 'weaponization') {
+        this.sunLight.color.setHex(0xbbe8ff);
+      } else if (a.phase === 'halven_extraction' || a.phase === 'heliocide_collapse') {
+        this.sunLight.color.setHex(0xffbe6b);
+      } else if (a.phase === 'siege_wall') {
+        this.sunLight.color.setHex(0x6c88b8);
+      } else {
+        this.sunLight.color.setHex(0xffe7b8);
+      }
+
+      if (this.quality !== 'low' && (a.collapseProgress > 0.25 || a.siegeWallProgress > 0)) {
+        const lensStrength = 0.55 * Math.max(a.collapseProgress, a.siegeWallProgress > 0 ? 1 : 0);
+        const starLens = projectLens(
+          this.camera,
+          new THREE.Vector3(AUREAL_STAR_POS.x, AUREAL_STAR_POS.y, AUREAL_STAR_POS.z),
+          220,
+          lensStrength,
+        );
+        if (starLens) lenses.push(starLens);
+      }
+    } else if (this.activeTheater === 'pharos') {
       this.pharosSky?.update(this.sim.state.simTime, this.sim.state, this.camera.position);
       this.pharosNode?.update(this.sim.state.simTime, this.sim.state);
     } else {
@@ -839,6 +972,42 @@ export class StarsilkApp {
         textures: this.renderer.info.memory.textures,
         programs: this.renderer.info.programs?.length ?? 0,
       }),
+      getWitnessBannerText: () => this.hud.getWitnessBannerText(),
+      setAurealPhase: (phase: AurealPhaseId) => this.sim.setAurealPhase(phase),
+      focusAurealGate: () => {
+        this.cameraRig.setMode('free', true);
+        this.cameraRig.focusPoint(
+          new THREE.Vector3(AUREAL_GATE_CENTER.x, AUREAL_GATE_CENTER.y, AUREAL_GATE_CENTER.z),
+          new THREE.Vector3(680, 260, 1280),
+        );
+        this.cameraRig.snapToMode('free');
+      },
+      focusHalvenStar: () => {
+        this.cameraRig.setMode('cosmological', true);
+        this.cameraRig.focusPoint(
+          new THREE.Vector3(AUREAL_STAR_POS.x, AUREAL_STAR_POS.y + 180, AUREAL_STAR_POS.z + 1800),
+          new THREE.Vector3(1400, 620, 2600),
+        );
+        this.cameraRig.snapToMode('cosmological');
+      },
+      forceAurealVictory: () => {
+        const rescuers = this.sim.state.vessels.filter(
+          (v) => (v.vesselClass === 'evac_liner' || v.vesselClass === 'freighter') && v.alive && !v.evacuated,
+        );
+        for (const r of rescuers.slice(0, this.sim.state.aureal.rescueTarget)) {
+          r.position.z = 2120;
+        }
+        this.sim.stepFixed(FIXED_DT);
+      },
+      forceAurealDefeat: () => {
+        const rescuers = this.sim.state.vessels.filter(
+          (v) => (v.vesselClass === 'evac_liner' || v.vesselClass === 'freighter') && v.alive && !v.evacuated,
+        );
+        for (const r of rescuers.slice(0, this.sim.state.aureal.maxLostRescueShips)) {
+          this.sim.applyDirectCapitalDamage(r.id, 9999);
+        }
+        this.sim.stepFixed(FIXED_DT);
+      },
       focusForwardNode: () => {
         this.cameraRig.setMode('free', true);
         this.cameraRig.focusPoint(
@@ -893,6 +1062,8 @@ export class StarsilkApp {
     this.sky?.dispose();
     this.pharosSky?.dispose();
     this.pharosNode?.dispose();
+    this.aurealGate?.dispose();
+    this.aurealSky?.dispose();
     this.fleetVisual.dispose();
     this.envMapRT?.dispose();
     this.composer.dispose();

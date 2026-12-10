@@ -154,7 +154,9 @@ export interface SimSpatialEvent {
     | 'vacuum_telegraph'
     | 'vacuum_deletion'
     | 'evac_escaped'
-    | 'vortenbray_surge';
+    | 'vortenbray_surge'
+    | 'starsilk_weaponization'
+    | 'heliocide_collapse';
   position: Vec3;
   energy: number;
   radius: number;
@@ -200,6 +202,32 @@ export interface PharosNodeState {
   rubyIntensity: number;
 }
 
+export type AurealPhaseId =
+  | 'conventional'
+  | 'weaponization'
+  | 'halven_extraction'
+  | 'heliocide_collapse'
+  | 'siege_wall';
+
+export interface AurealEventState {
+  phase: AurealPhaseId;
+  phaseTime: number;
+  weaponizationProgress: number;
+  extractionProgress: number;
+  collapseProgress: number;
+  siegeWallProgress: number;
+  sensorDegradation: number;
+  gateCenter: Vec3;
+  starPosition: Vec3;
+  historicalStatusLine: string;
+  rescuedCount: number;
+  rescueTarget: number;
+  lostRescueShips: number;
+  maxLostRescueShips: number;
+  weaponizationFired: boolean;
+  collapseFired: boolean;
+}
+
 export interface CommandRecord {
   step: number;
   type: 'order' | 'formation' | 'select' | 'damage_test' | 'blossom_test';
@@ -226,6 +254,7 @@ export interface TelemetrySnapshot {
   evacuatedLiners: number;
   selectedCount: number;
   objectiveStatus: 'active' | 'victory' | 'defeat';
+  aurealPhase?: AurealPhaseId;
 }
 
 export interface AftermathSummary {
@@ -244,6 +273,9 @@ export interface AftermathSummary {
   hardpointsSuppressed: number;
   hardpointsTotal: number;
   capitalsLost: number;
+  rescuedVessels: number;
+  aurealPhase: AurealPhaseId;
+  containmentAchieved: boolean;
   destroyedConventional: number;
   deletedByVacuum: number;
 }
@@ -262,6 +294,7 @@ export interface SimulationState {
   recentEvents: SimSpatialEvent[];
   vortenbray: VortenbraySimState;
   pharosNode: PharosNodeState;
+  aureal: AurealEventState;
   objective: SectorTeObjectiveState;
   selectedIds: Set<number>;
   controlGroups: Map<number, number[]>;

@@ -9,10 +9,17 @@ import {
   PHAROS_NODE_CENTER,
   populatePharosFleet,
 } from './pharosSystem';
+import {
+  createInitialAurealState,
+  jumpAurealPhase,
+  populateAurealFleet,
+  stepAurealTimeline,
+} from './aurealSystem';
 import { applyVesselDamage, stepDestructionAndDebris } from './destructionSystem';
 import { makeVessel, populateSectorTeFleet, stepFleetSimulation } from './fleetSystem';
 import type {
   AftermathSummary,
+  AurealPhaseId,
   CapitalComponentId,
   Faction,
   FormationType,
@@ -46,6 +53,8 @@ export class SimulationEngine {
   private populateTheater(): void {
     if (this.state.theater === 'pharos') {
       populatePharosFleet(this.state, this.rng, makeVessel);
+    } else if (this.state.theater === 'aureal-gate') {
+      populateAurealFleet(this.state, this.rng, makeVessel);
     } else {
       populateSectorTeFleet(this.state, this.rng);
       // Seed an opening vacuum blossom telegraph so the atmospheric threat is legible early in Sector Te
@@ -55,6 +64,7 @@ export class SimulationEngine {
 
   private createInitialState(seed: number, theater: TheaterId, mode: GameModeId): SimulationState {
     const isPharos = theater === 'pharos';
+    const isAureal = theater === 'aureal-gate';
     return {
       seed,
       theater,
@@ -85,13 +95,14 @@ export class SimulationEngine {
         eclipseDir: { ...PHAROS_ECLIPSE_DIR },
         rubyIntensity: 1.0,
       },
+      aureal: createInitialAurealState(),
       objective: {
-        evacTarget: isPharos ? 0 : 10,
+        evacTarget: isAureal ? 8 : isPharos ? 0 : 10,
         evacuatedCount: 0,
         lostTransports: 0,
-        totalTransports: isPharos ? 0 : 26,
-        remainingTransports: isPharos ? 0 : 26,
-        maxAllowedLost: isPharos ? 99 : 11,
+        totalTransports: isAureal ? 18 : isPharos ? 0 : 26,
+        remainingTransports: isAureal ? 18 : isPharos ? 0 : 26,
+        maxAllowedLost: isAureal ? 9 : isPharos ? 99 : 11,
         hardpointsTotal: isPharos ? 6 : 0,
         hardpointsSuppressed: 0,
         hardpointsTarget: isPharos ? 4 : 0,
@@ -99,9 +110,11 @@ export class SimulationEngine {
         maxCapitalsLost: isPharos ? 4 : 6,
         elapsedTime: 0,
         status: 'active',
-        outcomeNote: isPharos
-          ? 'Suppress 4 of 6 Forward Node defense hardpoints across multi-vector assault lanes without losing 4 capital cruisers.'
-          : 'Escort civilian evacuation vessels above 2,560m corridor while avoiding Vortenbray vacuum blossoms.',
+        outcomeNote: isAureal
+          ? 'Cover withdrawing rescue vessels past 1,950m cordon while the Aureal Gate crisis escalates.'
+          : isPharos
+            ? 'Suppress 4 of 6 Forward Node defense hardpoints across multi-vector assault lanes without losing 4 capital cruisers.'
+            : 'Escort civilian evacuation vessels above 2,560m corridor while avoiding Vortenbray vacuum blossoms.',
       },
       selectedIds: new Set<number>(),
       controlGroups: new Map<number, number[]>(),
@@ -126,6 +139,8 @@ export class SimulationEngine {
 
     if (this.state.theater === 'sector-te') {
       stepVortenbrayAndBlossoms(this.state, dt, this.rng);
+    } else if (this.state.theater === 'aureal-gate') {
+      stepAurealTimeline(this.state, dt);
     }
     stepFleetSimulation(this.state, this.grid, dt, this.rng);
     stepDestructionAndDebris(this.state, dt, this.rng);
@@ -157,6 +172,30 @@ export class SimulationEngine {
         } else if (obj.capitalsLost >= obj.maxCapitalsLost) {
           obj.status = 'defeat';
           obj.outcomeNote = `Assault formation broken: ${obj.capitalsLost} capital cruisers lost before breaching the Forward Node.`;
+        }
+      }
+    } else if (this.state.theater === 'aureal-gate') {
+      const remainingRescue = this.state.vessels.filter(
+        (v) =>
+          (v.vesselClass === 'evac_liner' || v.vesselClass === 'freighter') &&
+          v.faction !== 'drakken' &&
+          v.alive &&
+          !v.evacuated,
+      ).length;
+      obj.remainingTransports = remainingRescue;
+      obj.evacuatedCount = this.state.aureal.rescuedCount;
+      obj.lostTransports = this.state.aureal.lostRescueShips;
+
+      if (obj.status === 'active') {
+        if (this.state.aureal.rescuedCount >= this.state.aureal.rescueTarget) {
+          obj.status = 'victory';
+          obj.outcomeNote = `Rescue cordon cleared: ${this.state.aureal.rescuedCount} vessels withdrew; wider containment remains immutable.`;
+        } else if (
+          this.state.aureal.lostRescueShips >= this.state.aureal.maxLostRescueShips ||
+          (remainingRescue === 0 && this.state.aureal.rescuedCount < this.state.aureal.rescueTarget)
+        ) {
+          obj.status = 'defeat';
+          obj.outcomeNote = `Rescue cordon lost: ${this.state.aureal.lostRescueShips} vessels destroyed before clearing the Aureal perimeter.`;
         }
       }
     }
@@ -288,6 +327,10 @@ export class SimulationEngine {
     return b.id;
   }
 
+  public setAurealPhase(phase: AurealPhaseId): void {
+    jumpAurealPhase(this.state, phase);
+  }
+
   public getTelemetry(): TelemetrySnapshot {
     const aliveByFaction: Record<Faction, number> = { administration: 0, civilian: 0, drakken: 0 };
     const aliveByClass: Record<VesselClass, number> = {
@@ -319,9 +362,13 @@ export class SimulationEngine {
       destroyedConventional: this.state.destroyedConventional,
       activeDebrisChunks: this.state.chunks.length,
       activeVacuumBlossoms: this.state.blossoms.length,
-      evacuatedLiners: this.state.objective.evacuatedCount,
+      evacuatedLiners:
+        this.state.theater === 'aureal-gate'
+          ? this.state.aureal.rescuedCount
+          : this.state.objective.evacuatedCount,
       selectedCount: this.state.selectedIds.size,
       objectiveStatus: this.state.objective.status,
+      aurealPhase: this.state.theater === 'aureal-gate' ? this.state.aureal.phase : undefined,
     };
   }
 
@@ -329,6 +376,8 @@ export class SimulationEngine {
     const survivingVessels = this.state.vessels.filter((v) => v.alive || v.evacuated).length;
     const survivingCapitals = this.state.vessels.filter((v) => v.vesselClass === 'capital' && v.alive).length;
     const isPharos = this.state.theater === 'pharos';
+    const isAureal = this.state.theater === 'aureal-gate';
+    const containmentAchieved = isAureal && this.state.aureal.phase === 'siege_wall';
     return {
       theater: this.state.theater,
       mode: this.state.mode,
@@ -337,21 +386,26 @@ export class SimulationEngine {
           ? 'Undated Blood Eclipse War Incident (Date Unknown in Canon)'
           : isPharos
             ? 'Year 121 — Siege of the Ruby Eclipse'
-            : 'Year 170 — Aureal Gate',
+            : "Year 170 — Aureal Gate & Hal'Ven Heliocide",
       localResult: this.state.objective.status,
       localReason: this.state.objective.outcomeNote,
-      historicalBoundaryNote: isPharos
-        ? 'Pharos (Year 121): Wider strategic finality remains unsettled in the historical record. Local penetration or withdrawal does not overwrite wider campaign history.'
-        : 'Local tactical survival is independent of recorded Sector Te history: Vortenbray inverted the sky and deleted fleeing ships via violent vacuum blossoms.',
+      historicalBoundaryNote: isAureal
+        ? `Year 170 (Aureal Gate -> Hal'Ven Heliocide): Drakken weaponized Starsilk proved the Shard God can be harmed. The Shard God responded surgically across the Hal'Ven Cluster, collapsing stars into singularities to form the Siege Wall. Local rescue does not reverse containment (${containmentAchieved ? 'CONTAINMENT ACHIEVED' : 'CONTAINMENT IMMINENT'}).`
+        : isPharos
+          ? 'Pharos (Year 121): Wider strategic finality remains unsettled in the historical record. Local penetration or withdrawal does not overwrite wider campaign history.'
+          : 'Local tactical survival is independent of recorded Sector Te history: Vortenbray inverted the sky and deleted fleeing ships via violent vacuum blossoms.',
       elapsedSeconds: this.state.simTime,
       totalInitialVessels: this.state.vessels.length,
       survivingVessels,
       survivingCapitals,
-      evacuatedTransports: this.state.objective.evacuatedCount,
-      lostTransports: this.state.objective.lostTransports,
+      evacuatedTransports: isAureal ? this.state.aureal.rescuedCount : this.state.objective.evacuatedCount,
+      lostTransports: isAureal ? this.state.aureal.lostRescueShips : this.state.objective.lostTransports,
       hardpointsSuppressed: this.state.objective.hardpointsSuppressed,
       hardpointsTotal: this.state.objective.hardpointsTotal,
       capitalsLost: this.state.objective.capitalsLost,
+      rescuedVessels: this.state.aureal.rescuedCount,
+      aurealPhase: this.state.aureal.phase,
+      containmentAchieved,
       destroyedConventional: this.state.destroyedConventional,
       deletedByVacuum: this.state.deletedByVacuum,
     };
