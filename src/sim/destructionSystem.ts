@@ -237,7 +237,9 @@ export function stepDestructionAndDebris(
   // 2. Step falling/drifting structural chunks with conditional atmospheric entry & terrain impact
   for (let i = state.chunks.length - 1; i >= 0; i--) {
     const c = state.chunks[i];
-    c.prevPosition = { ...c.position };
+    c.prevPosition.x = c.position.x;
+    c.prevPosition.y = c.position.y;
+    c.prevPosition.z = c.position.z;
     c.age += dt;
     c.cloudBurstCooldown = Math.max(0, c.cloudBurstCooldown - dt);
 
@@ -264,7 +266,6 @@ export function stepDestructionAndDebris(
         const thermalGain = clamp((speed - 35) / 140, 0, 1) * altDensity * 0.95;
         c.heat = clamp(c.heat * (1 - 0.16 * dt) + thermalGain * dt * 1.8, 0.12, 1.0);
         c.smokeIntensity = clamp(0.45 + altDensity * 0.55, 0, 1);
-
       } else {
         // Above atmosphere or orbital theater: inertial drift with gradual cooling
         c.heat = Math.max(0.05, c.heat - 0.12 * dt);

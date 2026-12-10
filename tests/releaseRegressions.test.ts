@@ -161,7 +161,28 @@ describe('battlefield and asset teardown', () => {
     const load = vi.spyOn(GLTFLoader.prototype, 'loadAsync').mockResolvedValue(parsed);
     const loader = new DrakkenAssetLoader(new StellarLightRig());
     try {
+      const boundsSpy = vi.spyOn(THREE.Box3.prototype, 'setFromObject');
       const [carrier, bay] = await Promise.all([loader.acquire(entry), loader.acquire(entry)]);
+      expect(boundsSpy).toHaveBeenCalledTimes(2);
+      boundsSpy.mockRestore();
+      const skinsFor = (group: THREE.Object3D) => {
+        const skins = new Set<THREE.Skeleton>();
+        group.traverse(node => {
+          const mesh = node as THREE.SkinnedMesh;
+          if (mesh.isSkinnedMesh) skins.add(mesh.skeleton);
+        });
+        return [...skins];
+      };
+      const sourceSkins = skinsFor(parsed.scene);
+      const carrierSkins = skinsFor(carrier.root);
+      const baySkins = skinsFor(bay.root);
+      expect(sourceSkins).toHaveLength(1);
+      expect(carrierSkins).toHaveLength(1);
+      expect(baySkins).toHaveLength(1);
+      expect(carrierSkins[0]).not.toBe(baySkins[0]);
+      expect(carrierSkins[0].bones[0]).not.toBe(baySkins[0].bones[0]);
+      const carrierDispose = vi.spyOn(carrierSkins[0], 'dispose');
+      const bayDispose = vi.spyOn(baySkins[0], 'dispose');
       carrier.placement.position.set(0, -4, 0);
       bay.placement.position.set(0, 6, 0);
       bay.placement.scale.setScalar(2.5);
@@ -176,8 +197,11 @@ describe('battlefield and asset teardown', () => {
       expect(bay.placement.rotation.y).toBe(0.75);
       expect(load).toHaveBeenCalledTimes(1);
       bay.release();
+      expect(bayDispose).toHaveBeenCalledTimes(1);
+      expect(carrierDispose).not.toHaveBeenCalled();
       expect(loader.getStats().activeRefs).toBe(1);
       carrier.release();
+      expect(carrierDispose).toHaveBeenCalledTimes(1);
       expect(loader.getStats()).toEqual({ cachedTemplates: 0, activeRefs: 0 });
     } finally {
       load.mockRestore();

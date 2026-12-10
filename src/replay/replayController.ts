@@ -48,6 +48,7 @@ export class ReplayController {
   }
 
   public stopPlayback(sim?: SimulationEngine): void {
+    if (sim && this.playing && this.tape) sim.state.replayCommands = this.tape.commands.slice(0, this.cursor);
     this.playing = false;
     this.tape = null;
     this.cursor = 0;

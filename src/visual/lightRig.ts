@@ -60,7 +60,7 @@ float ssOcclusion(vec3 p, vec3 lightPos, float lightRadius) {
     float t = dot(pc, dir);
     if (t <= 0.0 || t >= distL) continue;
     float d = length(pc - dir * t);
-    float pen = r * 0.08 + lightRadius * (t / distL);
+    float pen = max(1e-4, r * 0.08 + lightRadius * (t / max(distL, 1e-4)));
     vis *= smoothstep(r - pen, r + pen, d);
   }
   return vis;
@@ -70,7 +70,8 @@ vec3 ssStarDiffuse(vec3 p, vec3 n) {
   vec3 sum = vec3(0.0);
   for (int i = 0; i < ${SS_MAX_STARS}; i++) {
     if (i >= uSsStarCount) break;
-    vec3 L = normalize(uSsStarPos[i] - p);
+    vec3 toStar = uSsStarPos[i] - p;
+    vec3 L = toStar / max(length(toStar), 1e-4);
     float ndl = max(0.0, dot(n, L));
     if (ndl <= 0.0) continue;
     sum += uSsStarColor[i] * ndl * ssOcclusion(p, uSsStarPos[i], uSsStarRadius[i]);
@@ -80,7 +81,8 @@ vec3 ssStarDiffuse(vec3 p, vec3 n) {
 
 vec3 ssPrimaryStarDir(vec3 p) {
   if (uSsStarCount <= 0) return vec3(0.0, 1.0, 0.0);
-  return normalize(uSsStarPos[0] - p);
+  vec3 toStar = uSsStarPos[0] - p;
+  return toStar / max(length(toStar), 1e-4);
 }
 
 vec3 ssEmitterDiffuse(vec3 p, vec3 n) {
@@ -267,7 +269,15 @@ export class StellarLightRig {
         .replace('#include <common>', '#include <common>\nvarying vec3 vSsWorldPos;')
         .replace(
           '#include <project_vertex>',
-          '#include <project_vertex>\n  vSsWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;',
+          `#include <project_vertex>
+  vec4 ssWorld = vec4(transformed, 1.0);
+  #ifdef USE_BATCHING
+    ssWorld = batchingMatrix * ssWorld;
+  #endif
+  #ifdef USE_INSTANCING
+    ssWorld = instanceMatrix * ssWorld;
+  #endif
+  vSsWorldPos = (modelMatrix * ssWorld).xyz;`,
         );
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>\nvarying vec3 vSsWorldPos;\n${STARSILK_LIGHTING_GLSL}`)
@@ -285,7 +295,7 @@ export class StellarLightRig {
     };
     const prevKey = m.customProgramCacheKey?.bind(m);
     const prevSrc = prev ? prev.toString() : '';
-    m.customProgramCacheKey = () => `starsilk-rig-v1|${prevKey ? prevKey() : ''}|${prevSrc.length}:${hashString(prevSrc)}`;
+    m.customProgramCacheKey = () => `starsilk-rig-v2|${prevKey ? prevKey() : ''}|${prevSrc.length}:${hashString(prevSrc)}`;
     m.needsUpdate = true;
   }
 

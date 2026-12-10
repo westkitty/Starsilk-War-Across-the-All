@@ -1,8 +1,6 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
 import { SimulationEngine, FIXED_DT } from './sim/simulationEngine';
@@ -21,7 +19,7 @@ import {
 import { StellarLightRig } from './visual/lightRig';
 import { EnvironmentField, setActiveEnvironmentField } from './visual/environmentField';
 import { SpatialEventBus, CameraTrauma } from './visual/eventBus';
-import { createFiniteGuardPass } from './visual/finiteGuard';
+import { BoundedBloomPass, createSafeOutputPass } from './visual/postProcessing';
 import { createLensingPass, projectLens, type ScreenLens } from './visual/lensingPass';
 import { FRAME_BUDGETS, RenderGovernor, type QualityPresetId } from './visual/renderBudget';
 import { loadDraxisCatalog, type DraxisCatalog } from './assets/draxisCatalog';
@@ -47,7 +45,7 @@ export class StarsilkApp {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly composer: EffectComposer;
   private readonly lensingPass: ShaderPass & { setLenses(lenses: ScreenLens[], aspect: number): void };
-  private readonly bloomPass: UnrealBloomPass;
+  private readonly bloomPass: BoundedBloomPass;
   private readonly sunLight: THREE.DirectionalLight;
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly rimLight: THREE.DirectionalLight;
@@ -120,15 +118,9 @@ export class StarsilkApp {
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.lensingPass = createLensingPass();
     this.composer.addPass(this.lensingPass);
-    this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight),
-      0.22,
-      0.38,
-      0.98,
-    );
+    this.bloomPass = new BoundedBloomPass();
     this.composer.addPass(this.bloomPass);
-    this.composer.addPass(createFiniteGuardPass());
-    this.composer.addPass(new OutputPass());
+    this.composer.addPass(createSafeOutputPass());
 
     this.lightRig.setQuality(this.quality);
 
@@ -319,7 +311,6 @@ export class StarsilkApp {
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(w, h);
       this.composer.setSize(w, h);
-      this.bloomPass.resolution.set(w, h);
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -686,6 +677,7 @@ export class StarsilkApp {
     this.governor.setPreset(preset);
     const b = FRAME_BUDGETS[preset];
     const ratio = Math.min(window.devicePixelRatio || 1, b.pixelRatio);
+    this.bloomPass.quality = preset;
     this.renderer.setPixelRatio(ratio);
     this.composer.setPixelRatio(ratio);
     this.bloomPass.enabled = b.bloom;
@@ -773,6 +765,7 @@ export class StarsilkApp {
   }
 
   public startReplay(): void {
+    if (this.replay.isPlaying()) return;
     const tape = this.replay.exportTape(this.sim);
     this.paused = false;
     this.bayPanel.unloadPreview();
@@ -784,7 +777,7 @@ export class StarsilkApp {
   }
 
   private renderOnce(rawDt: number): void {
-    if (!this.paused) {
+    if (!this.paused && rawDt > 0) {
       if (this.replay.isPlaying()) {
         this.replay.advance(this.sim, rawDt * this.simSpeed);
       } else {
@@ -1012,6 +1005,9 @@ export class StarsilkApp {
         adaptiveEnabled: this.governor.adaptiveEnabled,
         draws: this.renderer.info.render.calls,
         triangles: this.renderer.info.render.triangles,
+        bloomSize: this.bloomPass.enabled
+          ? [this.bloomPass.renderTargetBright.width, this.bloomPass.renderTargetBright.height]
+          : null,
         quality: this.quality,
         cameraMode: this.cameraRig.mode,
         paused: this.paused,

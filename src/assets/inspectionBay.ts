@@ -312,6 +312,8 @@ export class InspectionBayPanel {
     this.refreshList();
     this.renderDetail();
 
+    this.unloadPreview();
+    const generation = this.loadGeneration;
     const entry = this.catalog?.get(id);
     if (!entry) {
       this.statusKind = 'rejected';
@@ -320,8 +322,6 @@ export class InspectionBayPanel {
       return { ok: false, id, status: this.statusText, meshes: 0, triangles: 0 };
     }
 
-    this.unloadPreview();
-    const generation = this.loadGeneration;
     this.statusKind = 'idle';
     this.statusText = `Loading ${entry.id} via DrakkenAssetLoader...`;
     this.syncStatusDom();

@@ -313,6 +313,7 @@ export function stepFleetSimulation(
   const groupCounts = new Map<number, number>();
   const groupCenters = new Map<number, Vec3>();
   const liveGroupCounts = new Map<number, number>();
+  const regrouping = new Set<number>();
   const escortTargets: VesselState[] = [];
   const drakkenIndices: number[] = [];
   const nonDrakkenIndices: number[] = [];
@@ -324,24 +325,30 @@ export function stepFleetSimulation(
     if (!v.alive || v.evacuated) continue;
     if (v.faction === 'drakken') drakkenIndices.push(i);
     else nonDrakkenIndices.push(i);
-    liveGroupCounts.set(v.groupId, (liveGroupCounts.get(v.groupId) ?? 0) + 1);
-    let gc = groupCenters.get(v.groupId);
-    if (!gc) {
-      gc = { x: 0, y: 0, z: 0 };
-      groupCenters.set(v.groupId, gc);
-    }
-    gc.x += v.position.x;
-    gc.y += v.position.y;
-    gc.z += v.position.z;
+    if (v.order === 'regroup') regrouping.add(v.groupId);
     if (v.vesselClass === 'evac_liner' || v.vesselClass === 'freighter') {
       escortTargets.push(v);
     }
   }
-  for (const [g, c] of groupCenters.entries()) {
-    const n = liveGroupCounts.get(g) ?? 1;
-    c.x /= n;
-    c.y /= n;
-    c.z /= n;
+  if (regrouping.size > 0) {
+    for (const v of state.vessels) {
+      if (!regrouping.has(v.groupId) || !v.alive || v.evacuated) continue;
+      liveGroupCounts.set(v.groupId, (liveGroupCounts.get(v.groupId) ?? 0) + 1);
+      let center = groupCenters.get(v.groupId);
+      if (!center) {
+        center = { x: 0, y: 0, z: 0 };
+        groupCenters.set(v.groupId, center);
+      }
+      center.x += v.position.x;
+      center.y += v.position.y;
+      center.z += v.position.z;
+    }
+    for (const [group, center] of groupCenters) {
+      const count = liveGroupCounts.get(group)!;
+      center.x /= count;
+      center.y /= count;
+      center.z /= count;
+    }
   }
 
   const isPharos = state.theater === 'pharos';
@@ -352,7 +359,9 @@ export function stepFleetSimulation(
   for (let i = 0; i < state.vessels.length; i++) {
     const v = state.vessels[i];
     if (!v.alive || v.evacuated) continue;
-    v.prevPosition = { ...v.position };
+    v.prevPosition.x = v.position.x;
+    v.prevPosition.y = v.position.y;
+    v.prevPosition.z = v.position.z;
 
     // 1. Sample theater environment field & evacuation / rescue corridor
     let windX = 0;

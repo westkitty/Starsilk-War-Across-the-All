@@ -116,7 +116,7 @@ export class DraxisAnimator implements EntityAnimatorHandle {
     return this.profile;
   }
 
-  public bind(root: THREE.Object3D, clips: readonly THREE.AnimationClip[]): void {
+  public bind(root: THREE.Object3D, clips: readonly THREE.AnimationClip[], motionRadius = localBoundingRadius(root)): void {
     this.dispose();
     this.targetRoot = root;
     this.basePos.copy(root.position);
@@ -150,7 +150,7 @@ export class DraxisAnimator implements EntityAnimatorHandle {
       });
     }
 
-    this.motion.motionScale = THREE.MathUtils.clamp((localBoundingRadius(root) * this.baseScale.x) / 1.2, 0.2, 5);
+    this.motion.motionScale = THREE.MathUtils.clamp((motionRadius * this.baseScale.x) / 1.2, 0.2, 5);
     this.motion.resetSprings(this.childNodes.length);
     this.motion.setSemantic(this.state.semantic as MotionSemantic, true);
 

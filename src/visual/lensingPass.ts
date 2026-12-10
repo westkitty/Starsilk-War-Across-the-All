@@ -36,11 +36,12 @@ export function createLensingPass(): ShaderPass & { setLenses(lenses: ScreenLens
           float tE = uLens[i].z;
           float k = uLens[i].w;
           vec2 d = uv - c;
-          d.x *= uAspect;
+          float aspect = max(uAspect, 1e-4);
+          d.x *= aspect;
           float r = max(length(d), 1e-5);
           float defl = min(k * tE * tE / (r * r), 1.6);
           vec2 src = d * (1.0 - defl);
-          src.x /= uAspect;
+          src.x /= aspect;
           float influence = 1.0 - smoothstep(tE * 3.0, tE * 6.0, r);
           uv = mix(uv, c + src, influence);
           if (k > 0.8) shadow *= smoothstep(tE * 0.42, tE * 0.52, r);
@@ -53,10 +54,15 @@ export function createLensingPass(): ShaderPass & { setLenses(lenses: ScreenLens
   pass.material.name = 'GravitationalLensing';
   pass.setLenses = (lenses: ScreenLens[], aspect: number) => {
     const u = pass.material.uniforms;
-    const n = Math.min(MAX_LENSES, lenses.length);
+    let n = 0;
+    for (const { center, thetaE, strength } of lenses) {
+      if (!Number.isFinite(center.x) || !Number.isFinite(center.y) ||
+          !Number.isFinite(thetaE) || thetaE <= 0 || !Number.isFinite(strength) || strength <= 0) continue;
+      u.uLens.value[n++].set(center.x, center.y, Math.min(0.6, thetaE), Math.min(2, strength));
+      if (n === MAX_LENSES) break;
+    }
     u.uLensCount.value = n;
-    u.uAspect.value = aspect;
-    for (let i = 0; i < n; i++) u.uLens.value[i].set(lenses[i].center.x, lenses[i].center.y, lenses[i].thetaE, lenses[i].strength);
+    u.uAspect.value = Number.isFinite(aspect) && aspect > 0 ? aspect : 1;
     pass.enabled = n > 0;
   };
   pass.enabled = false;
@@ -65,11 +71,11 @@ export function createLensingPass(): ShaderPass & { setLenses(lenses: ScreenLens
 
 export function projectLens(camera: THREE.Camera, worldPos: THREE.Vector3, einsteinRadius: number, strength: number): ScreenLens | null {
   const ndc = worldPos.clone().project(camera);
-  if (ndc.z > 1 || ndc.z < -1) return null;
+  if (!Number.isFinite(ndc.z) || ndc.z > 1 || ndc.z < -1) return null;
   const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion).multiplyScalar(einsteinRadius);
   const edge = worldPos.clone().add(up).project(camera);
   const thetaE = Math.abs(edge.y - ndc.y) * 0.5;
   const center = new THREE.Vector2(ndc.x * 0.5 + 0.5, ndc.y * 0.5 + 0.5);
-  if (center.x < -0.5 || center.x > 1.5 || center.y < -0.5 || center.y > 1.5 || thetaE < 1e-4) return null;
+  if (center.x < -0.5 || center.x > 1.5 || center.y < -0.5 || center.y > 1.5 || !Number.isFinite(thetaE) || thetaE < 1e-4) return null;
   return { center, thetaE: Math.min(thetaE, 0.6), strength };
 }
