@@ -265,6 +265,21 @@ export function stepDestructionAndDebris(
         c.heat = clamp(c.heat * (1 - 0.16 * dt) + thermalGain * dt * 1.8, 0.12, 1.0);
         c.smokeIntensity = clamp(0.45 + altDensity * 0.55, 0, 1);
 
+      } else {
+        // Above atmosphere or orbital theater: inertial drift with gradual cooling
+        c.heat = Math.max(0.05, c.heat - 0.12 * dt);
+        c.smokeIntensity =
+          state.theater === 'sector-te' ? Math.max(0.1, c.smokeIntensity - 0.15 * dt) : 0;
+      }
+
+      c.position.x += c.velocity.x * dt;
+      c.position.y += c.velocity.y * dt;
+      c.position.z += c.velocity.z * dt;
+      c.rotation.x += c.angularVelocity.x * dt;
+      c.rotation.y += c.angularVelocity.y * dt;
+      c.rotation.z += c.angularVelocity.z * dt;
+
+      if (inAtmo) {
         // Emit cloud-layer flash when a large section tears through cloud decks (1350m or 780m)
         const crossedUpperCloud = c.prevPosition.y >= 1350 && c.position.y < 1350;
         const crossedLowerCloud = c.prevPosition.y >= 780 && c.position.y < 780;
@@ -279,19 +294,7 @@ export function stepDestructionAndDebris(
             time: state.simTime,
           });
         }
-      } else {
-        // Above atmosphere or orbital theater: inertial drift with gradual cooling
-        c.heat = Math.max(0.05, c.heat - 0.12 * dt);
-        c.smokeIntensity =
-          state.theater === 'sector-te' ? Math.max(0.1, c.smokeIntensity - 0.15 * dt) : 0;
       }
-
-      c.position.x += c.velocity.x * dt;
-      c.position.y += c.velocity.y * dt;
-      c.position.z += c.velocity.z * dt;
-      c.rotation.x += c.angularVelocity.x * dt;
-      c.rotation.y += c.angularVelocity.y * dt;
-      c.rotation.z += c.angularVelocity.z * dt;
 
       // Ground impact check against shared Sector Te terrain elevation
       if (state.theater === 'sector-te' && c.position.y < 1260) {

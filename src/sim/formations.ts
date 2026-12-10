@@ -64,7 +64,7 @@ export function computeFormationOffset(
       const theta = slotIndex * goldenAngle;
       const yFrac = groupSize > 1 ? 1 - (2 * slotIndex) / (groupSize - 1) : 0;
       const ringR = Math.sqrt(Math.max(0, 1 - yFrac * yFrac));
-      const shellR = spacing * 1.6;
+      const shellR = spacing * 1.6 * Math.sqrt(Math.max(1, groupSize / 12));
       return {
         x: Math.cos(theta) * ringR * shellR,
         y: yFrac * shellR * 0.55,
@@ -72,4 +72,26 @@ export function computeFormationOffset(
       };
     }
   }
+}
+
+/** Larger wings use vertically separated passes through the same local shape. */
+export function computeWingOffset(
+  formation: FormationType,
+  slot: number,
+  groupSize: number,
+  heading: Vec3,
+  spacing: number,
+): Vec3 {
+  if (formation === 'escort') {
+    return computeFormationOffset(formation, slot, Math.max(groupSize, slot + 1), heading, spacing);
+  }
+  const perWing = 18;
+  const wing = Math.floor(slot / perWing);
+  const size = Math.max(1, Math.min(perWing, groupSize - wing * perWing));
+  const offset = computeFormationOffset(formation, slot % perWing, size, heading, spacing);
+  if (wing > 0) {
+    const tier = Math.ceil(wing * 0.5);
+    offset.y += tier * (wing % 2 === 0 ? -1 : 1) * 170;
+  }
+  return offset;
 }

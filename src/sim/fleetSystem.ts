@@ -9,7 +9,7 @@ import {
   type SeededRng,
   type Vec3,
 } from './prng';
-import { computeFormationOffset } from './formations';
+import { computeWingOffset } from './formations';
 import { sampleSectorTeAtmosphere, sectorTeTerrainHeight } from './environmentFieldCpu';
 import { PHAROS_NODE_CENTER, samplePharosEnvironment } from './pharosSystem';
 import { AUREAL_GATE_CENTER, AUREAL_RESCUE_CORRIDOR_Z, sampleAurealEnvironment } from './aurealSystem';
@@ -312,6 +312,7 @@ export function stepFleetSimulation(
   const byId = new Map<number, VesselState>();
   const groupCounts = new Map<number, number>();
   const groupCenters = new Map<number, Vec3>();
+  const liveGroupCounts = new Map<number, number>();
   const escortTargets: VesselState[] = [];
   const drakkenIndices: number[] = [];
   const nonDrakkenIndices: number[] = [];
@@ -319,10 +320,11 @@ export function stepFleetSimulation(
   for (let i = 0; i < state.vessels.length; i++) {
     const v = state.vessels[i];
     byId.set(v.id, v);
+    groupCounts.set(v.groupId, (groupCounts.get(v.groupId) ?? 0) + 1);
     if (!v.alive || v.evacuated) continue;
     if (v.faction === 'drakken') drakkenIndices.push(i);
     else nonDrakkenIndices.push(i);
-    groupCounts.set(v.groupId, (groupCounts.get(v.groupId) ?? 0) + 1);
+    liveGroupCounts.set(v.groupId, (liveGroupCounts.get(v.groupId) ?? 0) + 1);
     let gc = groupCenters.get(v.groupId);
     if (!gc) {
       gc = { x: 0, y: 0, z: 0 };
@@ -336,7 +338,7 @@ export function stepFleetSimulation(
     }
   }
   for (const [g, c] of groupCenters.entries()) {
-    const n = groupCounts.get(g) ?? 1;
+    const n = liveGroupCounts.get(g) ?? 1;
     c.x /= n;
     c.y /= n;
     c.z /= n;
@@ -627,7 +629,7 @@ export function stepFleetSimulation(
             ? escortTargets[v.formationSlot % escortTargets.length]
             : undefined;
       const anchor = targetUnit && targetUnit.alive && !targetUnit.evacuated ? targetUnit.position : v.orderTarget;
-      const offset = computeFormationOffset('escort', v.formationSlot, Math.min(grpCount, 12), v.heading, 78);
+      const offset = computeWingOffset('escort', v.formationSlot, grpCount, v.heading, 78);
       const escortPos = add3(anchor, offset);
 
       let threatIntercept: VesselState | null = null;
@@ -651,10 +653,10 @@ export function stepFleetSimulation(
     } else if (v.order === 'attack') {
       const targetUnit = v.orderTargetId !== null ? byId.get(v.orderTargetId) : bestTarget;
       const anchor = targetUnit && targetUnit.alive ? targetUnit.position : v.orderTarget;
-      const offset = computeFormationOffset(
+      const offset = computeWingOffset(
         v.formation,
-        v.formationSlot % 18,
-        Math.min(grpCount, 18),
+        v.formationSlot,
+        grpCount,
         sub3(anchor, v.position),
         v.vesselClass === 'capital' ? 190 : 84,
       );
@@ -666,18 +668,18 @@ export function stepFleetSimulation(
         y: v.orderTarget.y + Math.sin(pAng * 0.7) * 90,
         z: v.orderTarget.z + Math.sin(pAng) * 480,
       };
-      const offset = computeFormationOffset(v.formation, v.formationSlot % 18, Math.min(grpCount, 18), v.heading, 82);
+      const offset = computeWingOffset(v.formation, v.formationSlot, grpCount, v.heading, 82);
       goal = add3(patrolAnchor, offset);
     } else if (v.order === 'regroup') {
       const gc = groupCenters.get(v.groupId) ?? v.orderTarget;
-      const offset = computeFormationOffset(v.formation, v.formationSlot % 18, Math.min(grpCount, 18), v.heading, 75);
+      const offset = computeWingOffset(v.formation, v.formationSlot, grpCount, v.heading, 75);
       goal = add3(gc, offset);
     } else {
       // 'move'
-      const offset = computeFormationOffset(
+      const offset = computeWingOffset(
         v.formation,
-        v.formationSlot % 18,
-        Math.min(grpCount, 18),
+        v.formationSlot,
+        grpCount,
         sub3(v.orderTarget, v.position),
         v.vesselClass === 'capital' ? 185 : 85,
       );

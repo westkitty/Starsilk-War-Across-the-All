@@ -20,6 +20,7 @@ export class AssetLoadRejectedError extends Error {
 export interface LoadedDrakkenInstance {
   entry: DraxisModelEntry;
   root: THREE.Object3D;
+  placement: THREE.Group;
   clips: THREE.AnimationClip[];
   animator: DraxisAnimator;
   emissiveChannels: EmissiveChannel[];
@@ -76,6 +77,8 @@ export class DrakkenAssetLoader {
     // SkeletonUtils.clone keeps SkinnedMesh skeleton bindings independent per instance.
     const root = SkeletonUtils.clone(cached.gltf.scene);
     root.name = `DRAKKEN_${entry.id}`;
+    const placement = new THREE.Group();
+    placement.add(root);
 
     // Clone materials per instance so emissive/activity changes don't leak across instances.
     let meshCount = 0;
@@ -118,7 +121,6 @@ export class DrakkenAssetLoader {
       root.traverse((o) => {
         const sm = o as THREE.SkinnedMesh;
         if (sm.isSkinnedMesh && sm.skeleton) {
-          sm.skeleton.boneTexture?.dispose();
           sm.skeleton.dispose();
         }
         const m = o as THREE.Mesh;
@@ -126,13 +128,14 @@ export class DrakkenAssetLoader {
         const mats = Array.isArray(m.material) ? m.material : [m.material];
         mats.forEach((mat) => mat?.dispose());
       });
-      root.parent?.remove(root);
+      placement.removeFromParent();
       this.releaseTemplate(entry.id);
     };
 
     return {
       entry,
       root,
+      placement,
       clips: cached.gltf.animations,
       animator,
       emissiveChannels,

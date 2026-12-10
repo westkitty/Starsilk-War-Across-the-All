@@ -125,12 +125,21 @@ describe('Capital Ship Destruction vs Vacuum Blossom Deletion & Atmospheric Coup
     expect(sim.getTelemetry().activeSimulatedVessels).toBeGreaterThanOrEqual(300);
   });
 
-  it('computes rolling p50/p95 frame-time percentiles cleanly in RenderGovernor', () => {
+  it('reports a completed frame-time window and counts long stalls at full duration', () => {
     const gov = new RenderGovernor('balanced', false);
-    for (let i = 1; i <= 100; i++) gov.recordFrameMs(i);
-    const { p50Ms, p95Ms } = gov.getPercentiles();
-    expect(p50Ms).toBeGreaterThanOrEqual(50);
-    expect(p50Ms).toBeLessThanOrEqual(52);
-    expect(p95Ms).toBeGreaterThanOrEqual(95);
+    for (let i = 0; i < 90; i++) gov.recordFrameMs(1000 / 60);
+    expect(gov.getStats()).toBeNull();
+    gov.recordFrameMs(600);
+    expect(gov.getStats()).toEqual({
+      fps: 43.33,
+      p50Ms: 16.67,
+      p95Ms: 16.67,
+      stalls: 1,
+      estimatedDroppedFrames: 35,
+      sampleCount: 91,
+      windowMs: 2100,
+    });
+    gov.setPreset('high');
+    expect(gov.getStats()).toBeNull();
   });
 });

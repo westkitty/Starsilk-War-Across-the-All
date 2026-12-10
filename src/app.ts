@@ -86,9 +86,9 @@ export class StarsilkApp {
   private paused = false;
   private simSpeed = 1.0;
   private pressureOverlayVisible = false;
-  private rafId = 0;
-  private lastTimeMs = 0;
-  private fpsSmoothed = 60;
+  private rafId: number | null = null;
+  private lastTimeMs: number | null = null;
+  private contextLost = false;
   private disposed = false;
   private holdCapture = false;
   private activeFlashIntensity = 0;
@@ -191,6 +191,7 @@ export class StarsilkApp {
       },
       onToggleOverlay: () => this.setOverlayVisible(!this.pressureOverlayVisible),
       onSelectGroup: (slot) => {
+        if (this.replay.isPlaying()) return;
         this.sim.selectControlGroup(slot);
       },
       onOrder: (order) => {
@@ -213,14 +214,17 @@ export class StarsilkApp {
         this.syncHudSettings();
       },
       onSpawnSquadron: (vc, fac, cnt) => {
+        if (this.replay.isPlaying()) return;
         this.sim.spawnSandboxSquadron(vc, fac, cnt);
         this.sound.playOrderConfirm();
       },
       onEnvSeverity: (sev) => {
+        if (this.replay.isPlaying()) return;
         this.sim.setEnvironmentalSeverity(sev);
         this.syncHudSettings();
       },
       onAurealPhase: (ph) => {
+        if (this.replay.isPlaying()) return;
         if (this.activeTheater !== 'aureal-gate') this.mountTheater('aureal-gate');
         this.sim.setAurealPhase(ph);
       },
@@ -261,13 +265,13 @@ export class StarsilkApp {
     this.installDebugBridge();
     void this.loadVortenbray();
 
-    this.lastTimeMs = performance.now();
-    this.rafId = requestAnimationFrame(this.loop);
+    this.scheduleFrame();
   }
 
   private async loadVortenbray(): Promise<void> {
     try {
       this.catalog = await loadDraxisCatalog('./assets/draxis/registry.json');
+      if (this.disposed) return;
       this.bayPanel.setCatalog(this.catalog);
       const entry = this.catalog.get('012_vortenbray');
       if (!entry) {
@@ -297,8 +301,8 @@ export class StarsilkApp {
       this.vortenbrayInstance = instance;
       const vbScale = 62;
       this.vortenbrayCarrier.scale.setScalar(vbScale);
-      instance.root.position.set(0, -4.0, 0);
-      this.vortenbrayCarrier.add(instance.root);
+      instance.placement.position.set(0, -4.0, 0);
+      this.vortenbrayCarrier.add(instance.placement);
       this.vortenbrayEffects.configure(entry);
       this.vortenbrayStatus = `RUNTIME_PASS (${instance.meshCount} meshes, ${instance.triangleCount} tris)`;
     } catch (err) {
@@ -337,17 +341,30 @@ export class StarsilkApp {
 
     const onContextLost = (e: Event) => {
       e.preventDefault();
-      this.paused = true;
+      this.contextLost = true;
+      this.stopFrame();
+    };
+    const onContextRestored = () => {
+      this.contextLost = false;
+      this.resumeFrame();
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden) this.stopFrame();
+      else this.resumeFrame();
     };
 
     window.addEventListener('resize', onResize);
     window.addEventListener('keydown', onKeyDown);
     this.renderer.domElement.addEventListener('webglcontextlost', onContextLost);
+    this.renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     this.cleanupHandlers.push(
       () => window.removeEventListener('resize', onResize),
       () => window.removeEventListener('keydown', onKeyDown),
       () => this.renderer.domElement.removeEventListener('webglcontextlost', onContextLost),
+      () => this.renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored),
+      () => document.removeEventListener('visibilitychange', onVisibilityChange),
     );
   }
 
@@ -379,6 +396,7 @@ export class StarsilkApp {
   }
 
   private handleClickSelect(nx: number, ny: number, additive: boolean): void {
+    if (this.replay.isPlaying()) return;
     const proj = new THREE.Vector3();
     let bestId: number | null = null;
     let bestDist = 0.08;
@@ -396,6 +414,7 @@ export class StarsilkApp {
   }
 
   private handleMarqueeSelect(rect: { x0: number; y0: number; x1: number; y1: number }, additive: boolean): void {
+    if (this.replay.isPlaying()) return;
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
     const proj = new THREE.Vector3();
@@ -414,6 +433,7 @@ export class StarsilkApp {
   }
 
   private handleRightOrder(nx: number, ny: number): void {
+    if (this.replay.isPlaying()) return;
     if (this.sim.state.selectedIds.size === 0) return;
     const raycaster = new THREE.Raycaster();
     raycaster.setFromCamera(new THREE.Vector2(nx, ny), this.camera);
@@ -429,6 +449,7 @@ export class StarsilkApp {
   }
 
   private issueOrderToSelected(order: OrderType): void {
+    if (this.replay.isPlaying()) return;
     const ids = [...this.sim.state.selectedIds];
     if (ids.length === 0) {
       this.sim.selectControlGroup(1);
@@ -496,6 +517,7 @@ export class StarsilkApp {
   }
 
   private setFormationOnSelected(formation: FormationType): void {
+    if (this.replay.isPlaying()) return;
     if (this.sim.state.selectedIds.size === 0) this.sim.selectControlGroup(1);
     this.sim.setFormation([...this.sim.state.selectedIds], formation);
   }
@@ -663,7 +685,9 @@ export class StarsilkApp {
     this.quality = preset;
     this.governor.setPreset(preset);
     const b = FRAME_BUDGETS[preset];
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, b.pixelRatio));
+    const ratio = Math.min(window.devicePixelRatio || 1, b.pixelRatio);
+    this.renderer.setPixelRatio(ratio);
+    this.composer.setPixelRatio(ratio);
     this.bloomPass.enabled = b.bloom;
     this.lightRig.setQuality(preset);
     this.hud.setQualityValue(preset);
@@ -762,10 +786,7 @@ export class StarsilkApp {
   private renderOnce(rawDt: number): void {
     if (!this.paused) {
       if (this.replay.isPlaying()) {
-        const substeps = Math.max(1, Math.min(5, Math.round((rawDt * this.simSpeed) / FIXED_DT)));
-        for (let i = 0; i < substeps; i++) {
-          if (!this.replay.stepFixed(this.sim, FIXED_DT)) break;
-        }
+        this.replay.advance(this.sim, rawDt * this.simSpeed);
       } else {
         this.sim.advance(rawDt * this.simSpeed);
       }
@@ -926,13 +947,10 @@ export class StarsilkApp {
 
     const tel = this.sim.getTelemetry();
     const aftermath = this.sim.getAftermath();
-    const { p50Ms, p95Ms } = this.governor.getPercentiles();
     const dirStatus = this.director.getStatus();
     const repState = this.replay.getState(this.sim);
     this.hud.update(this.sim.state, tel, aftermath, this.cameraRig.mode, this.paused, this.cameraRig.marquee, {
-      fps: this.fpsSmoothed,
-      p50Ms,
-      p95Ms,
+      frames: this.governor.getStats(),
       draws: this.renderer.info.render.calls,
       triangles: this.renderer.info.render.triangles,
       vortenbrayStatus: this.vortenbrayStatus,
@@ -945,48 +963,59 @@ export class StarsilkApp {
     });
   }
 
-  private readonly loop = (nowMs: number): void => {
-    if (this.disposed || this.holdCapture) return;
+  private scheduleFrame(): void {
+    if (this.rafId !== null || this.disposed || this.holdCapture || this.contextLost || document.hidden) return;
     this.rafId = requestAnimationFrame(this.loop);
+  }
 
-    const rawDt = Math.min(0.1, Math.max(0.001, (nowMs - this.lastTimeMs) / 1000));
+  private stopFrame(): void {
+    if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+    this.rafId = null;
+    this.lastTimeMs = null;
+  }
+
+  private resumeFrame(): void {
+    this.governor.resetWindow();
+    this.scheduleFrame();
+  }
+
+  private readonly loop = (nowMs: number): void => {
+    this.rafId = null;
+    if (this.disposed || this.holdCapture || this.contextLost || document.hidden) return;
+    const frameMs = this.lastTimeMs === null ? 0 : nowMs - this.lastTimeMs;
     this.lastTimeMs = nowMs;
-    this.fpsSmoothed = this.fpsSmoothed * 0.9 + (1 / rawDt) * 0.1;
-    const adapted = this.governor.recordFrameMs(rawDt * 1000);
+    const adapted = this.governor.recordFrameMs(frameMs);
     if (adapted) this.setQuality(adapted);
-    this.renderOnce(rawDt);
+    this.renderOnce(Math.min(0.1, Math.max(0, frameMs / 1000)));
+    this.scheduleFrame();
   };
 
   private installDebugBridge(): void {
     const win = window as unknown as Record<string, unknown>;
-    win.__STARSILK_DEBUG__ = {
+    const bridge = {
       holdForScreenshot: (hold: boolean) => {
+        const changed = this.holdCapture !== hold;
         this.holdCapture = hold;
         if (hold) {
-          cancelAnimationFrame(this.rafId);
-          this.renderOnce(0.001);
-        } else {
-          this.lastTimeMs = performance.now();
-          this.rafId = requestAnimationFrame(this.loop);
+          this.stopFrame();
+          if (!this.disposed && !this.contextLost) this.renderOnce(0);
+        } else if (changed) {
+          this.resumeFrame();
         }
       },
+      dispose: () => this.dispose(),
       getTelemetry: () => this.sim.getTelemetry(),
       getAftermath: () => this.sim.getAftermath(),
       getHudLayoutRects: () => this.hud.getLayoutRects(),
-      getRenderStats: () => {
-        const { p50Ms, p95Ms } = this.governor.getPercentiles();
-        return {
-          fps: Number(this.fpsSmoothed.toFixed(2)),
-          p50Ms,
-          p95Ms,
-          adaptiveEnabled: this.governor.adaptiveEnabled,
-          draws: this.renderer.info.render.calls,
-          triangles: this.renderer.info.render.triangles,
-          quality: this.quality,
-          cameraMode: this.cameraRig.mode,
-          paused: this.paused,
-        };
-      },
+      getRenderStats: () => ({
+        ...this.governor.getStats(),
+        adaptiveEnabled: this.governor.adaptiveEnabled,
+        draws: this.renderer.info.render.calls,
+        triangles: this.renderer.info.render.triangles,
+        quality: this.quality,
+        cameraMode: this.cameraRig.mode,
+        paused: this.paused,
+      }),
       getVortenbrayStatus: () => {
         const inst = this.vortenbrayInstance;
         let sampleNodePos: [number, number, number] | null = null;
@@ -1244,12 +1273,16 @@ export class StarsilkApp {
         }
       },
     };
+    win.__STARSILK_DEBUG__ = bridge;
+    this.cleanupHandlers.push(() => {
+      if (win.__STARSILK_DEBUG__ === bridge) delete win.__STARSILK_DEBUG__;
+    });
   }
 
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    cancelAnimationFrame(this.rafId);
+    this.stopFrame();
     this.cleanupHandlers.forEach((fn) => fn());
     this.cameraRig.dispose();
     this.hud.dispose();
@@ -1266,6 +1299,7 @@ export class StarsilkApp {
     this.aurealSky?.dispose();
     this.fleetVisual.dispose();
     this.envMapRT?.dispose();
+    for (const pass of this.composer.passes) pass.dispose();
     this.composer.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();

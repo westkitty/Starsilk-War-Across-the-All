@@ -83,8 +83,9 @@ export function sectorTeTerrainHeight(x: number, z: number): number {
   const obsDz = z - 2120;
   const obsDist = Math.hypot(obsDx, obsDz);
   if (obsDist < 245) {
-    const northBias = obsDz < 0 ? 1.45 : 0.85;
-    const blend = 1 - smoothstep(82, 245, obsDist * northBias);
+    const northBias = 1.45 - 0.6 * smoothstep(-35, 35, obsDz);
+    const outerFade = 1 - smoothstep(212, 245, obsDist);
+    const blend = outerFade * (1 - smoothstep(82, 245, obsDist * northBias));
     h = h * (1 - blend) + 355 * blend;
   }
 
