@@ -250,7 +250,7 @@ export interface EventBookmark {
 
 export interface ReplayCommandEntry {
   step: number;
-  kind: 'order' | 'formation' | 'spawn' | 'fracture' | 'blossom' | 'aureal_phase' | 'env_severity';
+  kind: 'order' | 'formation' | 'spawn' | 'fracture' | 'blossom' | 'aureal_phase' | 'env_severity' | 'select' | 'assign_group';
   unitIds?: number[];
   order?: OrderType;
   formation?: FormationType;
@@ -261,6 +261,10 @@ export interface ReplayCommandEntry {
   count?: number;
   aurealPhase?: AurealPhaseId;
   envSeverity?: number;
+  damage?: number;
+  preferredComponent?: CapitalComponentId;
+  radius?: number;
+  groupSlot?: number;
 }
 
 export interface ReplayTape {

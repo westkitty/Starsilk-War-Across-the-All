@@ -40,6 +40,7 @@ export class InspectionBayPanel {
   private contextChk!: HTMLInputElement;
   private wireBtn!: HTMLButtonElement;
 
+  private loadGeneration = 0;
   private readonly disposables: Array<{ dispose(): void }> = [];
 
   constructor(
@@ -311,6 +312,8 @@ export class InspectionBayPanel {
     this.refreshList();
     this.renderDetail();
 
+    this.unloadPreview();
+    const generation = this.loadGeneration;
     const entry = this.catalog?.get(id);
     if (!entry) {
       this.statusKind = 'rejected';
@@ -319,13 +322,16 @@ export class InspectionBayPanel {
       return { ok: false, id, status: this.statusText, meshes: 0, triangles: 0 };
     }
 
-    this.unloadPreview();
     this.statusKind = 'idle';
     this.statusText = `Loading ${entry.id} via DrakkenAssetLoader...`;
     this.syncStatusDom();
 
     try {
       const instance = await this.assetLoader.acquire(entry, { hideContextNodes: this.hideContextNodes });
+      if (generation !== this.loadGeneration) {
+        instance.release();
+        return { ok: false, id, status: 'Preview closed before loading completed.', meshes: 0, triangles: 0 };
+      }
       this.previewInstance = instance;
 
       // Normalize display scale inside unobstructed sky turntable
@@ -333,12 +339,12 @@ export class InspectionBayPanel {
       instance.bounds.getSize(size);
       const maxDim = Math.max(0.01, size.x, size.y, size.z);
       const fitScale = 86 / maxDim;
-      instance.root.scale.setScalar(fitScale);
-      instance.root.position.set(0, 6, 0);
+      instance.placement.scale.setScalar(fitScale);
+      instance.placement.position.set(0, 6, 0);
       instance.animator.selectSemantic(this.selectedSemantic);
       this.applyWireframeState();
 
-      this.previewGroup.add(instance.root);
+      this.previewGroup.add(instance.placement);
       this.previewGroup.visible = true;
 
       this.cameraRig.setMode('free', true);
@@ -360,6 +366,7 @@ export class InspectionBayPanel {
       };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      if (generation !== this.loadGeneration) return { ok: false, id, status: msg, meshes: 0, triangles: 0 };
       this.statusKind = 'rejected';
       this.statusText = `EXPLICIT REJECTION (Zero stand-in): ${msg}`;
       this.syncStatusDom();
@@ -368,8 +375,8 @@ export class InspectionBayPanel {
   }
 
   public unloadPreview(): void {
+    this.loadGeneration++;
     if (this.previewInstance) {
-      this.previewGroup.remove(this.previewInstance.root);
       this.previewInstance.release();
       this.previewInstance = null;
     }
@@ -387,7 +394,7 @@ export class InspectionBayPanel {
   public update(dt: number): void {
     if (!this.previewInstance || !this.previewGroup.visible) return;
     this.previewInstance.animator.update(dt);
-    this.previewInstance.root.rotation.y += dt * 0.25;
+    this.previewInstance.placement.rotation.y += dt * 0.25;
   }
 
   public dispose(): void {

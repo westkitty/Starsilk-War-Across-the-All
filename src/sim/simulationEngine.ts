@@ -40,6 +40,7 @@ export class SimulationEngine {
   private readonly grid = new SpatialHashGrid(240);
   private accumulator = 0;
   private recordingEnabled = true;
+  public initialEnvSeverity: number;
   private lastBookmarkedEventId = 0;
 
   constructor(
@@ -50,7 +51,8 @@ export class SimulationEngine {
   ) {
     this.rng = new SeededRng(seed);
     this.recordingEnabled = opts.recordCommands ?? true;
-    this.state = this.createInitialState(seed, theater, mode, opts.envSeverity ?? 1.0);
+    this.initialEnvSeverity = opts.envSeverity ?? 1.0;
+    this.state = this.createInitialState(seed, theater, mode, this.initialEnvSeverity);
     this.populateTheater();
   }
 
@@ -190,9 +192,9 @@ export class SimulationEngine {
     this.accumulator = 0;
     this.lastBookmarkedEventId = 0;
     this.recordingEnabled = opts.recordCommands ?? true;
-    const sev = opts.envSeverity ?? this.state.envSeverity ?? 1.0;
+    this.initialEnvSeverity = opts.envSeverity ?? this.state.envSeverity;
     this.rng = new SeededRng(seed);
-    this.state = this.createInitialState(seed, theater, mode, sev);
+    this.state = this.createInitialState(seed, theater, mode, this.initialEnvSeverity);
     this.populateTheater();
   }
 
@@ -244,6 +246,13 @@ export class SimulationEngine {
         ? { x: 0, y: 1300, z: 1200 }
         : defaultTarget;
 
+    const groupId = faction === 'drakken' ? 9 : 1;
+    let nextSlot = 0;
+    for (const vessel of this.state.vessels) {
+      if (vessel.groupId === groupId && vessel.vesselClass === vesselClass) {
+        nextSlot = Math.max(nextSlot, vessel.formationSlot + 1);
+      }
+    }
     for (let i = 0; i < allowed; i++) {
       const col = (i % 5) - 2;
       const row = Math.floor(i / 5);
@@ -259,8 +268,8 @@ export class SimulationEngine {
         faction,
         pos,
         { x: 0, y: 0, z: faction === 'drakken' ? 1 : -1 },
-        faction === 'drakken' ? 9 : 1,
-        i,
+        groupId,
+        nextSlot + i,
         'wedge',
         defaultOrder,
         orderTgt,
@@ -432,10 +441,16 @@ export class SimulationEngine {
       type: 'select',
       unitIds: [...this.state.selectedIds],
     });
+    if (this.recordingEnabled) {
+      this.state.replayCommands.push({ step: this.state.stepCount, kind: 'select', unitIds: [...this.state.selectedIds] });
+    }
   }
 
   public assignControlGroup(slot: number, unitIds: readonly number[]): void {
     this.state.controlGroups.set(slot, [...unitIds]);
+    if (this.recordingEnabled) {
+      this.state.replayCommands.push({ step: this.state.stepCount, kind: 'assign_group', groupSlot: slot, unitIds: [...unitIds] });
+    }
   }
 
   public selectControlGroup(slot: number): number[] {
@@ -525,11 +540,13 @@ export class SimulationEngine {
       type: 'damage_test',
       unitIds: [unitId],
     });
-    if (this.recordingEnabled && amount >= 2500) {
+    if (this.recordingEnabled) {
       this.state.replayCommands.push({
         step: this.state.stepCount,
         kind: 'fracture',
         unitIds: [unitId],
+        damage: amount,
+        preferredComponent,
       });
     }
     return true;
@@ -548,6 +565,7 @@ export class SimulationEngine {
         step: this.state.stepCount,
         kind: 'blossom',
         targetPos: { ...position },
+        radius,
       });
     }
     return b.id;

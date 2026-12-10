@@ -1,3 +1,4 @@
+import type { FrameStats } from '../visual/renderBudget';
 import type {
   AftermathSummary,
   AurealPhaseId,
@@ -131,7 +132,7 @@ export class TacticalHud {
     brandSpan.textContent = 'STARSILK: WAR ACROSS THE ALL';
     const devPill = document.createElement('span');
     devPill.className = 'dev-pill';
-    devPill.textContent = 'v1.0 RELEASE';
+    devPill.textContent = 'v1.0.1 RELEASE';
 
     this.theaterSel = document.createElement('select');
     this.theaterSel.className = 'hud-select';
@@ -869,9 +870,7 @@ export class TacticalHud {
     paused: boolean,
     marquee: CameraSelectionBox,
     renderStats: {
-      fps: number;
-      p50Ms: number;
-      p95Ms: number;
+      frames: FrameStats | null;
       draws: number;
       triangles: number;
       vortenbrayStatus: string;
@@ -1027,8 +1026,10 @@ export class TacticalHud {
             ? `<span>Forward Node</span><span>Active · Year 121</span>`
             : `<span>Vortenbray</span><span>${renderStats.vortenbrayStatus}</span>`;
       this.diagBodyEl.innerHTML = `
-        <span>FPS</span><span>${renderStats.fps.toFixed(1)}</span>
-        <span>Frame p50 / p95</span><span>${renderStats.p50Ms} / ${renderStats.p95Ms} ms</span>
+        <span>Frames / second</span><span>${renderStats.frames?.fps.toFixed(1) ?? 'Measuring'}</span>
+        <span>Frame p50 / p95</span><span>${renderStats.frames ? `${renderStats.frames.p50Ms} / ${renderStats.frames.p95Ms} ms` : '—'}</span>
+        <span>Stalls (≥50 ms)</span><span>${renderStats.frames?.stalls ?? '—'}</span>
+        <span>Estimated missed 60 Hz frames</span><span>${renderStats.frames?.estimatedDroppedFrames ?? '—'}</span>
         <span>Draw Calls</span><span>${renderStats.draws}</span>
         <span>Triangles</span><span>${renderStats.triangles.toLocaleString()}</span>
         <span>Sim Time</span><span>${sim.simTime.toFixed(1)}s</span>

@@ -6,12 +6,14 @@ const PIVOT_FLAG = 'starsilkPivot';
 export function collectArticulationNodes(root: THREE.Object3D, max = MAX_ARTICULATION_NODES): THREE.Object3D[] {
   const flagged: THREE.Object3D[] = [];
   const candidates: THREE.Object3D[] = [];
+  const bones: THREE.Object3D[] = [];
   root.traverse((obj) => {
     if (obj === root) return;
     if (obj.userData?.[PIVOT_FLAG]) flagged.push(obj);
-    if ((obj as THREE.Mesh).isMesh || obj.children.length > 0) candidates.push(obj);
+    if ((obj as THREE.Bone).isBone) bones.push(obj);
+    else if ((obj as THREE.Mesh).isMesh || obj.children.length > 0) candidates.push(obj);
   });
-  const source = flagged.length > 0 ? flagged : candidates;
+  const source = [...new Set([...flagged, ...bones, ...(flagged.length ? [] : candidates)])];
   return source.slice(0, Math.min(max, source.length));
 }
 
@@ -83,70 +85,78 @@ export const FRAME_BUDGETS = {
 
 export type QualityPresetId = keyof typeof FRAME_BUDGETS;
 
-export class RenderGovernor {
-  private readonly samples = new Float32Array(120);
-  private sampleCount = 0;
-  private sampleCursor = 0;
-  private cooldownFrames = 0;
+export const FRAME_WINDOW_MS = 2000;
+const FRAME_TARGET_MS = 1000 / 60;
+const STALL_MS = 50;
 
-  public preset: QualityPresetId;
+export interface FrameStats {
+  fps: number;
+  p50Ms: number;
+  p95Ms: number;
+  sampleCount: number;
+  windowMs: number;
+  stalls: number;
+  estimatedDroppedFrames: number;
+}
+
+export class RenderGovernor {
+  private readonly samples: number[] = [];
+  private elapsedMs = 0;
+  private stats: FrameStats | null = null;
+
   public adaptiveEnabled = false;
 
-  constructor(initialPreset: QualityPresetId = 'balanced', adaptiveEnabled = false) {
-    this.preset = initialPreset;
+  constructor(public preset: QualityPresetId = 'balanced', adaptiveEnabled = false) {
     this.adaptiveEnabled = adaptiveEnabled;
   }
 
   public setPreset(preset: QualityPresetId): void {
     this.preset = preset;
-    this.cooldownFrames = 45;
+    this.resetWindow();
+  }
+
+  public resetWindow(): void {
+    this.samples.length = 0;
+    this.elapsedMs = 0;
+    this.stats = null;
   }
 
   public recordFrameMs(dtMs: number): QualityPresetId | null {
-    const clamped = Math.min(250, Math.max(0.5, dtMs));
-    this.samples[this.sampleCursor] = clamped;
-    this.sampleCursor = (this.sampleCursor + 1) % this.samples.length;
-    if (this.sampleCount < this.samples.length) this.sampleCount++;
+    if (!Number.isFinite(dtMs) || dtMs <= 0) return null;
+    this.samples.push(dtMs);
+    this.elapsedMs += dtMs;
+    if (this.elapsedMs < FRAME_WINDOW_MS) return null;
+
+    this.samples.sort((a, b) => a - b);
+    const n = this.samples.length;
+    const p95Ms = this.samples[Math.ceil(n * 0.95) - 1];
+    let stalls = 0;
+    let estimatedDroppedFrames = 0;
+    for (const ms of this.samples) {
+      if (ms >= STALL_MS) stalls++;
+      estimatedDroppedFrames += Math.max(0, Math.round(ms / FRAME_TARGET_MS) - 1);
+    }
+    this.stats = {
+      fps: Number((1000 * n / this.elapsedMs).toFixed(2)),
+      p50Ms: Number(this.samples[Math.ceil(n * 0.5) - 1].toFixed(2)),
+      p95Ms: Number(p95Ms.toFixed(2)),
+      sampleCount: n,
+      windowMs: Number(this.elapsedMs.toFixed(2)),
+      stalls,
+      estimatedDroppedFrames,
+    };
+    this.samples.length = 0;
+    this.elapsedMs = 0;
 
     if (!this.adaptiveEnabled) return null;
-    if (this.cooldownFrames > 0) {
-      this.cooldownFrames--;
-      return null;
-    }
-    if (this.sampleCount < 45) return null;
-
-    const { p95Ms } = this.getPercentiles();
-    if (p95Ms > 42 && this.preset === 'high') {
-      this.preset = 'balanced';
-      this.cooldownFrames = 90;
-      return this.preset;
-    }
-    if (p95Ms > 52 && this.preset === 'balanced') {
-      this.preset = 'low';
-      this.cooldownFrames = 90;
-      return this.preset;
-    }
-    if (p95Ms < 18 && this.preset === 'low') {
-      this.preset = 'balanced';
-      this.cooldownFrames = 120;
-      return this.preset;
-    }
-    if (p95Ms < 12 && this.preset === 'balanced') {
-      this.preset = 'high';
-      this.cooldownFrames = 120;
-      return this.preset;
-    }
+    if (p95Ms > 42 && this.preset === 'high') return 'balanced';
+    if (p95Ms > 52 && this.preset === 'balanced') return 'low';
+    if (p95Ms < 18 && this.preset === 'low') return 'balanced';
+    if (p95Ms < 12 && this.preset === 'balanced') return 'high';
     return null;
   }
 
-  public getPercentiles(): { p50Ms: number; p95Ms: number } {
-    if (this.sampleCount === 0) return { p50Ms: 16.67, p95Ms: 16.67 };
-    const arr = Array.from(this.samples.subarray(0, this.sampleCount)).sort((a, b) => a - b);
-    const p50Idx = Math.min(arr.length - 1, Math.floor(arr.length * 0.5));
-    const p95Idx = Math.min(arr.length - 1, Math.floor(arr.length * 0.95));
-    return {
-      p50Ms: Number(arr[p50Idx].toFixed(2)),
-      p95Ms: Number(arr[p95Idx].toFixed(2)),
-    };
+  public getStats(): FrameStats | null {
+    return this.stats;
   }
 }

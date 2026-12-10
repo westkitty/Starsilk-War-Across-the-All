@@ -68,7 +68,7 @@ const snap = async (name) => {
 
 // 1. Release Pill Verification
 const pillText = await page.evaluate(() => document.querySelector('.dev-pill')?.textContent?.trim() ?? '');
-log(pillText === 'v1.0 RELEASE', `Release pill renders "v1.0 RELEASE" (actual: "${pillText}")`);
+log(pillText === 'v1.0.1 RELEASE', `Release pill renders "v1.0.1 RELEASE" (actual: "${pillText}")`);
 await snap(IS_LIVE_PAGES ? '11-live-m7-release.png' : '01-m7-v1-release.png');
 
 // 2. Quality-Tier Benchmarks on SwiftShader (1440x900)
@@ -83,10 +83,13 @@ for (const tier of ['low', 'balanced', 'high']) {
     }
     window.__STARSILK_DEBUG__.holdForScreenshot(false);
   }, tier);
-  await page.waitForTimeout(1100);
+  await page.waitForFunction(expected => {
+    const stats = window.__STARSILK_DEBUG__.getRenderStats();
+    return stats.quality === expected && stats.sampleCount > 0;
+  }, tier, { timeout: 45000 });
   const stats = await page.evaluate(() => window.__STARSILK_DEBUG__.getRenderStats());
   tierResults[tier] = stats;
-  log(stats.quality === tier && stats.draws > 0, `Quality preset "${tier}" active (${stats.fps} FPS, p50=${stats.p50Ms}ms, p95=${stats.p95Ms}ms, draws=${stats.draws}, tris=${stats.triangles})`);
+  log(stats.quality === tier && stats.draws > 0, `Quality preset "${tier}" active (window=${stats.windowMs}ms, n=${stats.sampleCount}, p50=${stats.p50Ms}ms, p95=${stats.p95Ms}ms, stalls=${stats.stalls}, estimated missed 60Hz frames=${stats.estimatedDroppedFrames}, draws=${stats.draws})`);
 }
 console.log('M7 QUALITY TIERS (SwiftShader 1440x900):', JSON.stringify(tierResults));
 

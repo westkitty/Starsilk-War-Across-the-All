@@ -1,10 +1,11 @@
 import type { ReplayCommandEntry, ReplayTape } from '../sim/types';
-import type { SimulationEngine } from '../sim/simulationEngine';
+import { FIXED_DT, type SimulationEngine } from '../sim/simulationEngine';
 
 export class ReplayController {
   private tape: ReplayTape | null = null;
   private playing = false;
   private cursor = 0;
+  private accumulator = 0;
 
   public exportTape(sim: SimulationEngine): ReplayTape {
     return {
@@ -12,7 +13,7 @@ export class ReplayController {
       seed: sim.state.seed,
       theater: sim.state.theater,
       mode: sim.state.mode,
-      envSeverity: sim.state.envSeverity,
+      envSeverity: sim.initialEnvSeverity,
       endStep: sim.state.stepCount,
       commands: sim.state.replayCommands.map((c) => ({
         ...c,
@@ -34,6 +35,7 @@ export class ReplayController {
         .sort((a, b) => a.step - b.step),
     };
     this.cursor = 0;
+    this.accumulator = 0;
     this.playing = this.tape.endStep > 0;
     sim.reset(this.tape.seed, this.tape.theater, this.tape.mode, {
       envSeverity: this.tape.envSeverity,
@@ -41,14 +43,16 @@ export class ReplayController {
     });
     this.applyPendingForCurrentStep(sim);
     if (!this.playing) {
-      sim.setRecordingEnabled(true);
+      this.finishPlayback(sim);
     }
   }
 
   public stopPlayback(sim?: SimulationEngine): void {
+    if (sim && this.playing && this.tape) sim.state.replayCommands = this.tape.commands.slice(0, this.cursor);
     this.playing = false;
     this.tape = null;
     this.cursor = 0;
+    this.accumulator = 0;
     if (sim) {
       sim.setRecordingEnabled(true);
     }
@@ -77,23 +81,25 @@ export class ReplayController {
       sim.stepFixed(dt);
       return false;
     }
-    this.applyPendingForCurrentStep(sim);
     sim.stepFixed(dt);
-    if (sim.state.stepCount >= this.tape.endStep) {
-      this.playing = false;
-      sim.setRecordingEnabled(true);
-    }
+    // Apply commands issued after this simulation tick before exposing its state.
+    this.applyPendingForCurrentStep(sim);
+    if (sim.state.stepCount >= this.tape.endStep) this.finishPlayback(sim);
     return this.playing;
   }
 
-  public beforeStep(sim: SimulationEngine): void {
-    if (!this.playing || !this.tape) return;
-    if (sim.state.stepCount >= this.tape.endStep) {
-      this.playing = false;
-      sim.setRecordingEnabled(true);
-      return;
+  public advance(sim: SimulationEngine, dt: number): void {
+    this.accumulator = Math.min(this.accumulator + dt, FIXED_DT * 5);
+    while (this.playing && this.accumulator >= FIXED_DT) {
+      this.accumulator -= FIXED_DT;
+      this.stepFixed(sim, FIXED_DT);
     }
-    this.applyPendingForCurrentStep(sim);
+  }
+
+  private finishPlayback(sim: SimulationEngine): void {
+    this.playing = false;
+    sim.state.replayCommands = this.tape?.commands.slice() ?? [];
+    sim.setRecordingEnabled(true);
   }
 
   private applyPendingForCurrentStep(sim: SimulationEngine): void {
@@ -106,6 +112,12 @@ export class ReplayController {
 
   private executeCommand(sim: SimulationEngine, cmd: ReplayCommandEntry): void {
     switch (cmd.kind) {
+      case 'select':
+        if (cmd.unitIds) sim.selectUnits(cmd.unitIds);
+        break;
+      case 'assign_group':
+        if (cmd.unitIds && cmd.groupSlot !== undefined) sim.assignControlGroup(cmd.groupSlot, cmd.unitIds);
+        break;
       case 'order':
         if (cmd.unitIds && cmd.order) {
           sim.issueOrder(cmd.unitIds, cmd.order, cmd.targetPos, cmd.targetId ?? null);
@@ -123,12 +135,12 @@ export class ReplayController {
         break;
       case 'fracture':
         if (cmd.unitIds && cmd.unitIds.length > 0) {
-          sim.applyDirectCapitalDamage(cmd.unitIds[0], 3000, 'spine');
+          sim.applyDirectCapitalDamage(cmd.unitIds[0], cmd.damage ?? 3000, cmd.preferredComponent ?? (cmd.damage === undefined ? 'spine' : undefined));
         }
         break;
       case 'blossom':
         if (cmd.targetPos) {
-          sim.triggerVacuumBlossomAt(cmd.targetPos, 280);
+          sim.triggerVacuumBlossomAt(cmd.targetPos, cmd.radius ?? 280);
         }
         break;
       case 'aureal_phase':

@@ -298,6 +298,7 @@ function createChunkSectionGeometry(partKind: ChunkPartKind): THREE.BufferGeomet
 interface CapitalShipRig {
   vesselId: number;
   root: THREE.Group;
+  ownedResources: { dispose(): void }[];
   prow: THREE.Mesh;
   spineFore: THREE.Mesh;
   spineAft: THREE.Mesh;
@@ -666,9 +667,8 @@ export function createFleetVisualEngine(lightRig: StellarLightRig): FleetVisualE
     root.add(prow, spineFore, spineAft, citadel, bridgeStrip, seamGlow, portWing, starboardWing);
     group.add(root);
 
-    disposables.push(armorMat, trimMat, deckStripMat, portMat, stbdMat, seamMat, deckStripGeo, seamGeo, engineGeo);
-
     return {
+      ownedResources: [armorMat, trimMat, deckStripMat, portMat, stbdMat, seamMat, deckStripGeo, seamGeo, engineGeo],
       vesselId: vessel.id,
       root,
       prow,
@@ -704,9 +704,29 @@ export function createFleetVisualEngine(lightRig: StellarLightRig): FleetVisualE
   const puffPos = new THREE.Vector3();
   const defaultCam = new THREE.Vector3(0, 1200, 2200);
 
+  let activeWorld: SimulationState | null = null;
+
+  function clearActors(): void {
+    for (const rig of capRigs.values()) {
+      rig.root.removeFromParent();
+      rig.ownedResources.forEach(resource => resource.dispose());
+    }
+    capRigs.clear();
+    for (const vis of activeDebris.values()) {
+      vis.group.removeFromParent();
+      vis.material.dispose();
+      vis.coreMat?.dispose();
+    }
+    activeDebris.clear();
+  }
+
   return {
     group,
     update(state, alpha, cameraPos) {
+      if (state !== activeWorld) {
+        clearActors();
+        activeWorld = state;
+      }
       const camPos = cameraPos ?? defaultCam;
       reentryMat.uniforms.uTime.value = state.simTime;
 
@@ -1071,12 +1091,8 @@ export function createFleetVisualEngine(lightRig: StellarLightRig): FleetVisualE
       sparkInst.instanceMatrix.needsUpdate = true;
     },
     clearDebris() {
-      for (const vis of activeDebris.values()) {
-        group.remove(vis.group);
-        vis.material.dispose();
-        vis.coreMat?.dispose();
-      }
-      activeDebris.clear();
+      clearActors();
+      activeWorld = null;
       reentryInst.count = 0;
       reentryInst.instanceMatrix.needsUpdate = true;
       smokeInst.count = 0;
@@ -1085,12 +1101,7 @@ export function createFleetVisualEngine(lightRig: StellarLightRig): FleetVisualE
       sparkInst.instanceMatrix.needsUpdate = true;
     },
     dispose() {
-      for (const vis of activeDebris.values()) {
-        group.remove(vis.group);
-        vis.material.dispose();
-        vis.coreMat?.dispose();
-      }
-      activeDebris.clear();
+      clearActors();
       disposables.forEach((d) => d.dispose());
     },
   };

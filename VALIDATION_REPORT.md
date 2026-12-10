@@ -23,3 +23,44 @@ Honest acceptance evidence against R2 §21 at **M7 Final Release (`v1.0.0`)**. U
 | Quality Tiers & Sustained Lifecycle (`SwiftShader 1440×900`) | `PASS (Remote)` | `verifyM7Release.mjs`: `low` (`60.53 FPS`, `p50=21.61ms`, `183` draws, `295,528` tris), `balanced` (`60.53 FPS`, `p50=21.61ms`, `183` draws, `295,528` tris), `high` (`362.08 FPS` instantaneous sample / `p50=16.8ms`, `198` draws, `295,337` tris); Sector Te (`64.93 FPS`), Pharos (`67.63 FPS`), Aureal Gate (`64.42 FPS`). Sustained multi-theater + mode + Bay + Replay stress cycle exact `g=81/t=35 -> g=81/t=35`. |
 | Local Apple Silicon / Brave Hardware Performance | `NOT TESTED` | Remote Linux sandbox cannot run on physical Apple Silicon / Brave hardware. |
 | GitHub Pages Live Deployment | `PASS (M6) / VERIFYING (v1.0)` | M6 (`9f4da27`, workflow `48451997095`) verified live across M6 + all 3 theaters (`0` errors); committing, pushing, and running final `--live` verification on `https://westkitty.github.io/Starsilk-War-Across-the-All/` across all 5 suites for `v1.0.0`. |
+
+## v1.0.1 verification
+
+The post-release branch starts from public M7 commit `cdf7304eb84da64fe941a977e8f79f8024e1117c`. The five-file Antigravity Review diff was unavailable. The fixes were reproduced independently against GitHub's M7 checkout.
+
+| # | Change | Evidence |
+|---|---|---|
+| 1 | One app frame chain | Calling resume twice on M7 increased pending callbacks from 1 to 3. The candidate stayed at 1. Browser verification covered hold/resume, restart, quality, theater, mode and replay changes, actual WebGL loss/restore and disposal. Disposal left zero app callbacks and canvases. |
+| 2 | Wall-clock frame metrics | The governor reports completed windows of at least 2 s with unclamped intervals, nearest-rank p50/p95, sample counts, ≥50 ms stalls and estimated misses against 60 Hz. A controlled 600 ms stall is recorded at full duration. Live simulation still uses its bounded time step. |
+| 3 | Reuse previous-position vectors | Across all three seeded scenarios, 320–324 of the original vector objects survived the measured interval. The reference retained zero or one. The candidate kept all 480 at Sandbox capacity. Six paired state fingerprints matched the lifecycle checkpoint after 210 fixed steps. |
+| 4 | Compute centroids only for active regroup orders | The normal 320–324-ship opening no longer builds unused centroids. Under 480-ship stress, only the regrouping group contributes. The same six state fingerprints cover regroup behavior. Timings varied by scene and load. |
+| 5 | Bound post-processing resolution | Balanced bloom at 960×600 uses a 336×210 bright target versus 480×300 on M7, a 51% pixel reduction. High keeps full bloom resolution at this viewport, and Low disables bloom. One full-screen pass was removed by integrating its finite guard into output. Fixed-view images and timings are reported separately from the render-target savings. |
+| 6 | Correct instanced lighting coordinates | Real SwiftShader readback on two instances of the same mesh changed from 19/19 to 255/4 with the emitter next to the first instance. The vertex injection applies batching/instance transforms before the model transform. |
+| 7 | Reject invalid lens and HDR inputs | The GPU fixture read back an invalid HDR sample as opaque black while the adjacent valid sample stayed bright. Degenerate lens parameters were discarded. Bloom filters non-finite input before its blur chain. |
+| 8 | Preserve the authored Vortenbray rig | Independent placement and animation roots retain the carrier offset, Bay fit scale and accumulated turntable yaw. The approved GLB has no embedded clips. Its named `BODY`, `CORE` and `VORTEX` bones each move under the existing procedural controller. |
+| 9 | Share a skin inside each instance | Vortenbray uses one skeleton per instance, with independent bones and disposal between the carrier and Bay. The stress cycle stayed at 81 geometries and 16 textures before and after, versus the prior M7 fixture's 81 and 35. Independently animated materials remain isolated. |
+| 10 | Reuse verified bounds and rig radius | Carrier and Bay acquire one decoded template with two bounds scans total, down from two scans per acquisition. The original GLB remains the release asset at 7,626,940 bytes with its verified SHA-256. There is one packaged model and 64 explicitly unavailable entries. |
+
+### Regression findings and limits
+
+- Replay diverged at tick zero because export used the final severity as the initial setting. The candidate records the starting severity and input at the correct boundary, retaining same-tick order, selections, group assignment, action payloads and final-tick commands. Complete state fingerprints matched at six checkpoints across a mode reset. Pharos victory and defeat each reproduced, including outcome data.
+- Sector Te cloud entry checked position before integration. A physically crossing chunk now produces exactly one emitter submission. The matched orbital fixtures produced none.
+- The M7 Observatory terrain jumped 53.43 m over a 2 cm sample across the plateau join. The blended seam is continuous at the tested joins and the 355 m Observatory reference height is unchanged. Formation fixtures verify distinct horizontal slots, escort shell geometry and all five shapes across 80 slots. Vertical headings already kept distinct slots on M7 under the existing normalization fallback.
+- A Sandbox-only capital rig survived reset on M7. The candidate releases world-owned capital and debris objects and their owned resources on reset. The packaged model loads and animates without requiring an embedded clip or an alternate export.
+- Apple Silicon and Brave hardware behavior are unverified. Cloud browser results use Linux headless Chromium with ANGLE SwiftShader. Private source approvals and scores were outside this release. Published chronology, physical starless Siege Wall, explicit schematic and indirect Shard God presentation remain governed by `CANON.md`.
+
+### Fixed-view software-renderer comparison
+
+The two production builds were captured in Balanced at 960×600 with seed 20261209, the Observatory camera, 60 fixed simulation steps and then pause. The table uses actual animation-callback intervals from a separate 3 s sampling segment after warm-up. Percentiles are nearest-rank. Misses are estimates against 60 Hz. Sample sizes are small because SwiftShader is slow on this instance.
+
+| Theater | Intervals M7 → v1.0.1 | p50 ms M7 → v1.0.1 | p95 ms M7 → v1.0.1 | Stalls M7 → v1.0.1 | Estimated misses M7 → v1.0.1 | Draws M7 → v1.0.1 |
+|---|---|---|---|---|---|---|
+| Sector Te | 4 → 5 | 383.3 → 483.4 | 1033.3 → 766.6 | 3 → 5 | 111 → 163 | 194 → 193 |
+| Pharos | 7 → 12 | 300.0 → 233.3 | 566.6 → 466.7 | 7 → 11 | 134 → 155 | 222 → 221 |
+| Aureal Gate | 12 → 17 | 183.4 → 150.0 | 333.4 → 350.0 | 11 → 16 | 144 → 152 | 152 → 151 |
+
+The fixed-view captures retained the terrain and city silhouette, Ruby Eclipse and forward-node framing, and the Aureal Gate framing. Sector Te shows the intended Vortenbray placement offset. Mean absolute RGB-channel differences averaged under 2 levels of 255 in each paired capture. These short runs show mixed timing results and do not establish a general FPS gain.
+
+### Release gate
+
+Node 22.23.5, npm 12.2.2, pinned dependencies from `npm ci`, Playwright 1.65.1 with standalone Chromium 158 and ANGLE SwiftShader. Asset validation, all 42 unit tests, TypeScript/Vite build, and all five documented browser suites passed. Explicit browser fixtures also passed for WebGL recovery and teardown, instanced lighting and invalid HDR, and continuous rendered terrain with a single consumed atmospheric crossing. The clean install produced byte-identical HTML, CSS, and JavaScript to the browser-tested build. The mobile checks used 390×844.

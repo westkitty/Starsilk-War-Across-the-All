@@ -39,3 +39,9 @@
   - Version aligned to `1.0.0` (`package.json`, `package-lock.json`), HUD pill set to `v1.0 RELEASE`, complete E2E npm scripts (`e2e:sector-te`, `e2e:pharos`, `e2e:aureal`, `e2e:m6`, `e2e:release`) and `AGENTS.md` / `ASSET_INTAKE.md` / `GAME_DESIGN.md` / `README.md` / `VALIDATION_REPORT.md` / `starsilk_war_across_the_all_bible.md` finalized.
   - Added `scripts/e2e/verifyM7Release.mjs` verifying `v1.0 RELEASE` pill, `low`/`balanced`/`high` quality tiers, sustained multi-theater + mode + Bay + Replay memory stability (`g=81/t=35 -> g=81/t=35`), and `390×844` mobile zero-overlap across Sector Te (`148 <= 154`), Pharos (`148 <= 154`), and Aureal Gate (`148 <= 186`).
   - Full release verification: `npm audit` (`0` vulns), `npm run validate:assets` (`73` files clean), `29/29` Vitest passing (`12.14s`), `vite build` (`3.95s`), and all 5 Playwright E2E scripts passing (`0` console/HTTP errors).
+
+## v1.0.1 post-release validation
+
+- Public M7 base verified at `cdf7304eb84da64fe941a977e8f79f8024e1117c`. Checkpoint 1 is `35d8a4a8684b0ec9a15bd4a53a44af9a699c3511`. The Antigravity Review diff was unavailable.
+- See [the v1.0.1 verification record](./VALIDATION_REPORT.md#v101-verification) for the ten changes, reproduced defects, fixed-view timing measurements, and targeted browser regressions.
+- Verified in Linux software-rendered Chromium. Apple Silicon / Brave hardware remains unverified. The previously published M7 figures above are historical observations. Use the v1.0.1 frame-time windows for current comparisons.
