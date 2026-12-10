@@ -421,10 +421,11 @@ export function sampleAurealEnvironment(state: SimulationState, pos: Vec3): Aure
     repZ = (dz >= 0 ? 1 : -1) * 45;
   }
 
+  const sev = clamp(state.envSeverity ?? 1.0, 0.25, 2.0);
   const shearStress = clamp(
-    state.aureal.weaponizationProgress * 0.35 + state.aureal.collapseProgress * 0.45,
+    (state.aureal.weaponizationProgress * 0.35 + state.aureal.collapseProgress * 0.45) * sev,
     0,
-    0.85,
+    1.15,
   );
   if (shearStress > 0.05) {
     const wave = Math.sin(state.simTime * 1.6 + pos.z * 0.012);

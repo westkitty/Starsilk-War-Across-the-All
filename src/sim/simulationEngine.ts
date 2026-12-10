@@ -39,14 +39,18 @@ export class SimulationEngine {
   private rng: SeededRng;
   private readonly grid = new SpatialHashGrid(240);
   private accumulator = 0;
+  private recordingEnabled = true;
+  private lastBookmarkedEventId = 0;
 
   constructor(
     seed = 20261209,
     theater: TheaterId = 'sector-te',
     mode: GameModeId = 'historical',
+    opts: { envSeverity?: number; recordCommands?: boolean } = {},
   ) {
     this.rng = new SeededRng(seed);
-    this.state = this.createInitialState(seed, theater, mode);
+    this.recordingEnabled = opts.recordCommands ?? true;
+    this.state = this.createInitialState(seed, theater, mode, opts.envSeverity ?? 1.0);
     this.populateTheater();
   }
 
@@ -60,15 +64,62 @@ export class SimulationEngine {
       // Seed an opening vacuum blossom telegraph so the atmospheric threat is legible early in Sector Te
       spawnVacuumBlossom(this.state, { x: 260, y: 1520, z: 220 }, 260, 7.4);
     }
+
+    if (this.state.mode === 'tactical') {
+      const lateralShift = this.rng.range(-260, 260);
+      const depthShift = this.rng.range(-180, 180);
+      const formations: FormationType[] = ['wedge', 'screen', 'line', 'dispersed'];
+      const pickedForm = formations[this.rng.int(0, formations.length - 1)];
+      for (const v of this.state.vessels) {
+        if (v.groupId >= 1 && v.groupId <= 4 && v.vesselClass !== 'defense_platform') {
+          v.position.x += lateralShift * (v.groupId % 2 === 0 ? -0.6 : 0.6);
+          v.position.z += depthShift;
+          if (v.faction === 'administration') v.formation = pickedForm;
+        }
+      }
+      if (this.state.theater === 'sector-te') {
+        this.state.vortenbray.phaseTimer = this.rng.range(1.5, 14.0);
+        this.state.vortenbray.nextBlossomTimer = this.rng.range(3.5, 7.5);
+      }
+    }
+
+    const openingPos =
+      this.state.theater === 'pharos'
+        ? { ...PHAROS_NODE_CENTER }
+        : this.state.theater === 'aureal-gate'
+          ? { ...this.state.aureal.gateCenter }
+          : { ...this.state.vortenbray.position };
+    const openingLabel =
+      this.state.theater === 'pharos'
+        ? 'Pharos · Ruby Eclipse Engagement Opens'
+        : this.state.theater === 'aureal-gate'
+          ? 'Aureal Gate · Year 170 Engagement Opens'
+          : 'Sector Te · Airwar Stratospheric Battle Opens';
+    this.state.bookmarks.push({
+      id: this.state.nextId++,
+      time: 0,
+      step: 0,
+      theater: this.state.theater,
+      kind: 'opening',
+      label: openingLabel,
+      position: openingPos,
+    });
   }
 
-  private createInitialState(seed: number, theater: TheaterId, mode: GameModeId): SimulationState {
+  private createInitialState(
+    seed: number,
+    theater: TheaterId,
+    mode: GameModeId,
+    envSeverity: number,
+  ): SimulationState {
     const isPharos = theater === 'pharos';
     const isAureal = theater === 'aureal-gate';
+    const sev = Math.max(0.25, Math.min(2.0, envSeverity));
     return {
       seed,
       theater,
       mode,
+      envSeverity: sev,
       simTime: 0,
       stepCount: 0,
       vessels: [],
@@ -77,6 +128,7 @@ export class SimulationEngine {
       beams: [],
       scars: [],
       recentEvents: [],
+      bookmarks: [],
       vortenbray: {
         position: { x: 0, y: 1420, z: -320 },
         prevPosition: { x: 0, y: 1420, z: -320 },
@@ -84,8 +136,8 @@ export class SimulationEngine {
         yaw: 0,
         semantic: 'prepare',
         phaseTimer: 4.5,
-        pressureIntensity: 0.72,
-        nextBlossomTimer: 6.5,
+        pressureIntensity: 0.72 * sev,
+        nextBlossomTimer: 6.5 / sev,
         stormRadius: 1150,
       },
       pharosNode: {
@@ -110,26 +162,130 @@ export class SimulationEngine {
         maxCapitalsLost: isPharos ? 4 : 6,
         elapsedTime: 0,
         status: 'active',
-        outcomeNote: isAureal
-          ? 'Cover withdrawing rescue vessels past 1,950m cordon while the Aureal Gate crisis escalates.'
-          : isPharos
-            ? 'Suppress 4 of 6 Forward Node defense hardpoints across multi-vector assault lanes without losing 4 capital cruisers.'
-            : 'Escort civilian evacuation vessels above 2,560m corridor while avoiding Vortenbray vacuum blossoms.',
+        outcomeNote:
+          mode === 'sandbox'
+            ? 'NON-CANONICAL WAR SANDBOX: Free force configuration, severity control, and unrestricted observation.'
+            : isAureal
+              ? 'Cover withdrawing rescue vessels past 1,950m cordon while the Aureal Gate crisis escalates.'
+              : isPharos
+                ? 'Suppress 4 of 6 Forward Node defense hardpoints across multi-vector assault lanes without losing 4 capital cruisers.'
+                : 'Escort civilian evacuation vessels above 2,560m corridor while avoiding Vortenbray vacuum blossoms.',
       },
       selectedIds: new Set<number>(),
       controlGroups: new Map<number, number[]>(),
       commandHistory: [],
+      replayCommands: [],
       nextId: 1,
       deletedByVacuum: 0,
       destroyedConventional: 0,
     };
   }
 
-  public reset(seed = this.state.seed, theater = this.state.theater, mode = this.state.mode): void {
+  public reset(
+    seed = this.state.seed,
+    theater = this.state.theater,
+    mode = this.state.mode,
+    opts: { envSeverity?: number; recordCommands?: boolean } = {},
+  ): void {
     this.accumulator = 0;
+    this.lastBookmarkedEventId = 0;
+    this.recordingEnabled = opts.recordCommands ?? true;
+    const sev = opts.envSeverity ?? this.state.envSeverity ?? 1.0;
     this.rng = new SeededRng(seed);
-    this.state = this.createInitialState(seed, theater, mode);
+    this.state = this.createInitialState(seed, theater, mode, sev);
     this.populateTheater();
+  }
+
+  public setRecordingEnabled(enabled: boolean): void {
+    this.recordingEnabled = enabled;
+  }
+
+  public setEnvironmentalSeverity(severity: number): void {
+    const clamped = Math.max(0.25, Math.min(2.0, severity));
+    this.state.envSeverity = clamped;
+    if (this.recordingEnabled) {
+      this.state.replayCommands.push({
+        step: this.state.stepCount,
+        kind: 'env_severity',
+        envSeverity: clamped,
+      });
+    }
+  }
+
+  public spawnSandboxSquadron(
+    vesselClass: VesselClass,
+    faction: Faction,
+    count: number,
+    center?: Vec3,
+    record = true,
+  ): number[] {
+    const maxCap = 480;
+    const clampedCount = Math.max(1, Math.min(24, Math.floor(count)));
+    const allowed = Math.max(0, Math.min(clampedCount, maxCap - this.state.vessels.length));
+    if (allowed === 0) return [];
+
+    const anchor: Vec3 = center ?? (
+      this.state.theater === 'pharos'
+        ? { x: 0, y: 1320, z: 960 }
+        : this.state.theater === 'aureal-gate'
+          ? { x: 0, y: 1320, z: 860 }
+          : { x: -240, y: 1540, z: 780 }
+    );
+    const createdIds: number[] = [];
+    const defaultTarget =
+      this.state.theater === 'pharos'
+        ? { ...PHAROS_NODE_CENTER }
+        : this.state.theater === 'aureal-gate'
+          ? { ...this.state.aureal.gateCenter }
+          : { ...this.state.vortenbray.position };
+    const defaultOrder: OrderType = faction === 'drakken' ? 'attack' : vesselClass === 'evac_liner' || vesselClass === 'freighter' ? 'move' : 'attack';
+    const orderTgt =
+      faction === 'drakken'
+        ? { x: 0, y: 1300, z: 1200 }
+        : defaultTarget;
+
+    for (let i = 0; i < allowed; i++) {
+      const col = (i % 5) - 2;
+      const row = Math.floor(i / 5);
+      const pos: Vec3 = {
+        x: anchor.x + col * 110 + this.rng.range(-18, 18),
+        y: anchor.y + row * 55 + this.rng.range(-12, 12),
+        z: anchor.z + row * 95 + this.rng.range(-18, 18),
+      };
+      const v = makeVessel(
+        this.state.nextId++,
+        `SBX-${faction.slice(0, 3).toUpperCase()}-${this.state.nextId}`,
+        vesselClass,
+        faction,
+        pos,
+        { x: 0, y: 0, z: faction === 'drakken' ? 1 : -1 },
+        faction === 'drakken' ? 9 : 1,
+        i,
+        'wedge',
+        defaultOrder,
+        orderTgt,
+        this.rng,
+      );
+      this.state.vessels.push(v);
+      createdIds.push(v.id);
+      if (faction === 'administration') {
+        const g1 = this.state.controlGroups.get(1) ?? [];
+        g1.push(v.id);
+        this.state.controlGroups.set(1, g1);
+      }
+    }
+
+    if (record && this.recordingEnabled) {
+      this.state.replayCommands.push({
+        step: this.state.stepCount,
+        kind: 'spawn',
+        vesselClass,
+        faction,
+        count: allowed,
+        targetPos: { ...anchor },
+      });
+    }
+    return createdIds;
   }
 
   public stepFixed(dt: number): void {
@@ -146,13 +302,15 @@ export class SimulationEngine {
     stepDestructionAndDebris(this.state, dt, this.rng);
 
     const obj = this.state.objective;
+    const isSandbox = this.state.mode === 'sandbox';
+
     if (this.state.theater === 'sector-te') {
       const remainingTransports = this.state.vessels.filter(
         (v) => (v.vesselClass === 'evac_liner' || v.vesselClass === 'freighter') && v.alive && !v.evacuated,
       ).length;
       obj.remainingTransports = remainingTransports;
 
-      if (obj.status === 'active') {
+      if (!isSandbox && obj.status === 'active') {
         if (obj.evacuatedCount >= obj.evacTarget) {
           obj.status = 'victory';
           obj.outcomeNote = `Evacuation corridor held: ${obj.evacuatedCount} civilian transports cleared the stratosphere.`;
@@ -165,7 +323,7 @@ export class SimulationEngine {
         }
       }
     } else if (this.state.theater === 'pharos') {
-      if (obj.status === 'active') {
+      if (!isSandbox && obj.status === 'active') {
         if (obj.hardpointsSuppressed >= obj.hardpointsTarget) {
           obj.status = 'victory';
           obj.outcomeNote = `Forward Node perimeter breached: ${obj.hardpointsSuppressed} of ${obj.hardpointsTotal} defense hardpoints suppressed along the Ruby Eclipse corridor.`;
@@ -186,7 +344,7 @@ export class SimulationEngine {
       obj.evacuatedCount = this.state.aureal.rescuedCount;
       obj.lostTransports = this.state.aureal.lostRescueShips;
 
-      if (obj.status === 'active') {
+      if (!isSandbox && obj.status === 'active') {
         if (this.state.aureal.rescuedCount >= this.state.aureal.rescueTarget) {
           obj.status = 'victory';
           obj.outcomeNote = `Rescue cordon cleared: ${this.state.aureal.rescuedCount} vessels withdrew; wider containment remains immutable.`;
@@ -196,6 +354,42 @@ export class SimulationEngine {
         ) {
           obj.status = 'defeat';
           obj.outcomeNote = `Rescue cordon lost: ${this.state.aureal.lostRescueShips} vessels destroyed before clearing the Aureal perimeter.`;
+        }
+      }
+    }
+
+    // Record key causal spatial events into Director Bookmarks (deduplicated by event ID)
+    for (const ev of this.state.recentEvents) {
+      if (ev.id <= this.lastBookmarkedEventId) continue;
+      this.lastBookmarkedEventId = ev.id;
+      if (
+        ev.kind === 'capital_fracture' ||
+        ev.kind === 'vacuum_deletion' ||
+        ev.kind === 'debris_impact' ||
+        ev.kind === 'starsilk_weaponization' ||
+        ev.kind === 'heliocide_collapse'
+      ) {
+        const label =
+          ev.kind === 'capital_fracture'
+            ? `Capital Fracture (${ev.time.toFixed(1)}s)`
+            : ev.kind === 'vacuum_deletion'
+              ? `Vacuum Blossom Deletion (${ev.time.toFixed(1)}s)`
+              : ev.kind === 'debris_impact'
+                ? `Debris Surface Impact (${ev.time.toFixed(1)}s)`
+                : ev.kind === 'starsilk_weaponization'
+                  ? `Starsilk Weaponized (${ev.time.toFixed(1)}s)`
+                  : `Hal'Ven Collapse (${ev.time.toFixed(1)}s)`;
+        this.state.bookmarks.push({
+          id: ev.id,
+          time: ev.time,
+          step: this.state.stepCount,
+          theater: this.state.theater,
+          kind: ev.kind,
+          label,
+          position: { ...ev.position },
+        });
+        if (this.state.bookmarks.length > 48) {
+          this.state.bookmarks.shift();
         }
       }
     }
@@ -276,6 +470,16 @@ export class SimulationEngine {
       targetPos: targetPos ? { ...targetPos } : undefined,
       targetId,
     });
+    if (this.recordingEnabled && updated > 0) {
+      this.state.replayCommands.push({
+        step: this.state.stepCount,
+        kind: 'order',
+        unitIds: [...unitIds],
+        order,
+        targetPos: targetPos ? { ...targetPos } : undefined,
+        targetId,
+      });
+    }
     return updated;
   }
 
@@ -293,6 +497,14 @@ export class SimulationEngine {
       unitIds: [...unitIds],
       formation,
     });
+    if (this.recordingEnabled && updated > 0) {
+      this.state.replayCommands.push({
+        step: this.state.stepCount,
+        kind: 'formation',
+        unitIds: [...unitIds],
+        formation,
+      });
+    }
     return updated;
   }
 
@@ -313,6 +525,13 @@ export class SimulationEngine {
       type: 'damage_test',
       unitIds: [unitId],
     });
+    if (this.recordingEnabled && amount >= 2500) {
+      this.state.replayCommands.push({
+        step: this.state.stepCount,
+        kind: 'fracture',
+        unitIds: [unitId],
+      });
+    }
     return true;
   }
 
@@ -324,11 +543,25 @@ export class SimulationEngine {
       unitIds: [],
       targetPos: { ...position },
     });
+    if (this.recordingEnabled) {
+      this.state.replayCommands.push({
+        step: this.state.stepCount,
+        kind: 'blossom',
+        targetPos: { ...position },
+      });
+    }
     return b.id;
   }
 
   public setAurealPhase(phase: AurealPhaseId): void {
     jumpAurealPhase(this.state, phase);
+    if (this.recordingEnabled) {
+      this.state.replayCommands.push({
+        step: this.state.stepCount,
+        kind: 'aureal_phase',
+        aurealPhase: phase,
+      });
+    }
   }
 
   public getTelemetry(): TelemetrySnapshot {
@@ -378,9 +611,27 @@ export class SimulationEngine {
     const isPharos = this.state.theater === 'pharos';
     const isAureal = this.state.theater === 'aureal-gate';
     const containmentAchieved = isAureal && this.state.aureal.phase === 'siege_wall';
+    const isNonCanonical = this.state.mode === 'tactical' || this.state.mode === 'sandbox';
+    const modeLabel =
+      this.state.mode === 'tactical'
+        ? 'TACTICAL SIMULATION (NON-CANONICAL VARIANT)'
+        : this.state.mode === 'sandbox'
+          ? 'WAR SANDBOX (NON-CANONICAL EXPERIMENTATION)'
+          : this.state.mode === 'observatory'
+            ? 'CINEMATIC OBSERVATORY (LIVE WITNESS)'
+            : 'HISTORICAL RECONSTRUCTION';
+
+    const canonNote = isAureal
+      ? `Year 170 (Aureal Gate -> Hal'Ven Heliocide): Drakken weaponized Starsilk proved the Shard God can be harmed. The Shard God responded surgically across the Hal'Ven Cluster, collapsing stars into singularities to form the Siege Wall. Local rescue does not reverse containment (${containmentAchieved ? 'CONTAINMENT ACHIEVED' : 'CONTAINMENT IMMINENT'}).`
+      : isPharos
+        ? 'Pharos (Year 121): Wider strategic finality remains unsettled in the historical record. Local penetration or withdrawal does not overwrite wider campaign history.'
+        : 'Local tactical survival is independent of recorded Sector Te history: Vortenbray inverted the sky and deleted fleeing ships via violent vacuum blossoms.';
+
     return {
       theater: this.state.theater,
       mode: this.state.mode,
+      modeLabel,
+      isNonCanonical,
       historicalDateLabel:
         this.state.theater === 'sector-te'
           ? 'Undated Blood Eclipse War Incident (Date Unknown in Canon)'
@@ -389,11 +640,9 @@ export class SimulationEngine {
             : "Year 170 — Aureal Gate & Hal'Ven Heliocide",
       localResult: this.state.objective.status,
       localReason: this.state.objective.outcomeNote,
-      historicalBoundaryNote: isAureal
-        ? `Year 170 (Aureal Gate -> Hal'Ven Heliocide): Drakken weaponized Starsilk proved the Shard God can be harmed. The Shard God responded surgically across the Hal'Ven Cluster, collapsing stars into singularities to form the Siege Wall. Local rescue does not reverse containment (${containmentAchieved ? 'CONTAINMENT ACHIEVED' : 'CONTAINMENT IMMINENT'}).`
-        : isPharos
-          ? 'Pharos (Year 121): Wider strategic finality remains unsettled in the historical record. Local penetration or withdrawal does not overwrite wider campaign history.'
-          : 'Local tactical survival is independent of recorded Sector Te history: Vortenbray inverted the sky and deleted fleeing ships via violent vacuum blossoms.',
+      historicalBoundaryNote: isNonCanonical
+        ? `NON-CANONICAL RESULT (${modeLabel}): Local variations do not alter established canon. ${canonNote}`
+        : canonNote,
       elapsedSeconds: this.state.simTime,
       totalInitialVessels: this.state.vessels.length,
       survivingVessels,

@@ -14,6 +14,16 @@ export interface CameraSelectionBox {
 export class MultiScaleCameraRig {
   public mode: CameraModeId = 'observatory';
   public sensitivity = 1.0;
+  public reducedMotion = false;
+  public onManualInput?: () => void;
+
+  public setSensitivity(mult: number): void {
+    this.sensitivity = THREE.MathUtils.clamp(mult, 0.4, 2.0);
+  }
+
+  public setReducedMotion(enabled: boolean): void {
+    this.reducedMotion = enabled;
+  }
 
   private activeTheater: 'sector-te' | 'pharos' | 'aureal-gate' = 'sector-te';
   private readonly obsAnchor = new THREE.Vector3(OBSERVATORY_SITE.x, OBSERVATORY_SITE.y + 8.5, OBSERVATORY_SITE.z - 41);
@@ -168,7 +178,7 @@ export class MultiScaleCameraRig {
 
   public setMode(mode: CameraModeId, immediate = false): void {
     if (this.mode === mode && !immediate) return;
-    if (immediate) {
+    if (immediate || this.reducedMotion) {
       this.snapToMode(mode);
       return;
     }
@@ -293,6 +303,20 @@ export class MultiScaleCameraRig {
 
   public update(dt: number): void {
     // Keyboard movement (active even when simulation is paused)
+    if (
+      this.keys.has('KeyW') ||
+      this.keys.has('KeyS') ||
+      this.keys.has('KeyA') ||
+      this.keys.has('KeyD') ||
+      this.keys.has('KeyE') ||
+      this.keys.has('KeyQ') ||
+      this.keys.has('ArrowUp') ||
+      this.keys.has('ArrowDown') ||
+      this.keys.has('ArrowLeft') ||
+      this.keys.has('ArrowRight')
+    ) {
+      this.onManualInput?.();
+    }
     const moveSpeed = (this.mode === 'free' ? this.freeSpeed : 1100) * dt;
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion);
@@ -405,6 +429,7 @@ export class MultiScaleCameraRig {
       }
 
       const sens = 0.0042 * this.sensitivity;
+      if (this.dragMoved) this.onManualInput?.();
       if (this.mode === 'observatory') {
         this.obsYaw -= dx * sens;
         this.obsPitch = THREE.MathUtils.clamp(this.obsPitch - dy * sens, -0.35, 1.15);
@@ -449,6 +474,7 @@ export class MultiScaleCameraRig {
     };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
+      this.onManualInput?.();
       if (this.mode === 'observatory') {
         this.obsFov = THREE.MathUtils.clamp(this.obsFov + e.deltaY * 0.03, 22, 78);
       } else if (this.mode === 'command') {
@@ -479,6 +505,7 @@ export class MultiScaleCameraRig {
         const dx = e.touches[0].clientX - this.lastX;
         const dy = e.touches[0].clientY - this.lastY;
         if (Math.abs(dx) > 4 || Math.abs(dy) > 4) this.dragMoved = true;
+        if (this.dragMoved) this.onManualInput?.();
         this.lastX = e.touches[0].clientX;
         this.lastY = e.touches[0].clientY;
         const sens = 0.0045 * this.sensitivity;

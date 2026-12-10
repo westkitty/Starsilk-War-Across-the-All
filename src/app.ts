@@ -6,7 +6,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
 import { SimulationEngine, FIXED_DT } from './sim/simulationEngine';
-import type { AurealPhaseId, FormationType, OrderType, TheaterId } from './sim/types';
+import type { AurealPhaseId, Faction, FormationType, GameModeId, OrderType, TheaterId, VesselClass } from './sim/types';
 import { OBSERVATORY_SITE } from './sim/environmentFieldCpu';
 import {
   PHAROS_ECLIPSE_POS,
@@ -27,6 +27,7 @@ import { FRAME_BUDGETS, RenderGovernor, type QualityPresetId } from './visual/re
 import { loadDraxisCatalog, type DraxisCatalog } from './assets/draxisCatalog';
 import { DrakkenAssetLoader, type LoadedDrakkenInstance } from './assets/assetLoader';
 import { DraxisEffectController } from './assets/draxisEffects';
+import { InspectionBayPanel } from './assets/inspectionBay';
 import { createSectorTeTerrainAndObservatory } from './theaters/sectorTe/terrainAndObservatory';
 import { createSectorTeLivingSky } from './theaters/sectorTe/livingSky';
 import { createPharosRubyEclipseSky } from './theaters/pharos/rubyEclipseSky';
@@ -35,7 +36,10 @@ import { createAurealGateStructure } from './theaters/aurealGate/aurealGateStruc
 import { createHalvenHeliocideSky } from './theaters/aurealGate/halvenHeliocideSky';
 import { createFleetVisualEngine } from './combat/spacecraftFactory';
 import { MultiScaleCameraRig, type CameraModeId } from './camera/cameraRig';
-import { TacticalHud } from './ui/hud';
+import { CinematicDirector } from './camera/cameraDirector';
+import { ReplayController } from './replay/replayController';
+import { ProceduralSoundEngine } from './audio/soundEngine';
+import { TacticalHud, type ToolsTabId } from './ui/hud';
 
 export class StarsilkApp {
   private readonly renderer: THREE.WebGLRenderer;
@@ -53,6 +57,8 @@ export class StarsilkApp {
   private readonly eventBus = new SpatialEventBus();
   private readonly trauma = new CameraTrauma();
   private readonly sim = new SimulationEngine(20261209, 'sector-te', 'historical');
+  private readonly replay = new ReplayController();
+  private readonly sound = new ProceduralSoundEngine();
   private readonly assetLoader: DrakkenAssetLoader;
   private readonly vortenbrayCarrier = new THREE.Group();
   private readonly vortenbrayEffects = new DraxisEffectController();
@@ -65,6 +71,8 @@ export class StarsilkApp {
   private aurealSky: ReturnType<typeof createHalvenHeliocideSky> | null = null;
   private readonly fleetVisual: ReturnType<typeof createFleetVisualEngine>;
   private readonly cameraRig: MultiScaleCameraRig;
+  private readonly director: CinematicDirector;
+  private readonly bayPanel: InspectionBayPanel;
   private readonly hud: TacticalHud;
   private readonly governor = new RenderGovernor('balanced', false);
 
@@ -148,12 +156,25 @@ export class StarsilkApp {
     );
 
     this.cameraRig = new MultiScaleCameraRig(this.camera, this.renderer.domElement);
+    this.director = new CinematicDirector(this.cameraRig);
+    this.bayPanel = new InspectionBayPanel(this.assetLoader, this.cameraRig);
+    this.scene.add(this.bayPanel.previewGroup);
+
+    this.cameraRig.onManualInput = () => this.director.notifyManualInput();
     this.cameraRig.onClickSelect = (nx, ny, additive) => this.handleClickSelect(nx, ny, additive);
     this.cameraRig.onMarqueeSelect = (rect, additive) => this.handleMarqueeSelect(rect, additive);
-    this.cameraRig.onRightOrder = (nx, ny) => this.handleRightOrder(nx, ny);
+    this.cameraRig.onRightOrder = (nx, ny) => {
+      this.handleRightOrder(nx, ny);
+      this.sound.playOrderConfirm();
+    };
+
+    const sysReduced = Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+    this.trauma.reducedMotion = sysReduced;
+    this.cameraRig.setReducedMotion(sysReduced);
 
     this.hud = new TacticalHud(container, {
       onTheaterChange: (t) => this.mountTheater(t),
+      onModeChange: (m) => this.setMode(m),
       onCameraMode: (m) => this.cameraRig.setMode(m),
       onTogglePause: () => {
         this.paused = !this.paused;
@@ -172,10 +193,67 @@ export class StarsilkApp {
       onSelectGroup: (slot) => {
         this.sim.selectControlGroup(slot);
       },
-      onOrder: (order) => this.issueOrderToSelected(order),
-      onFormation: (formation) => this.setFormationOnSelected(formation),
+      onOrder: (order) => {
+        this.issueOrderToSelected(order);
+        this.sound.playOrderConfirm();
+      },
+      onFormation: (formation) => {
+        this.setFormationOnSelected(formation);
+        this.sound.playOrderConfirm();
+      },
       onTestCapitalFracture: () => this.triggerTestCapitalFracture(),
       onTestVacuumBlossom: () => this.triggerTestVacuumBlossom(),
+      onToggleAudio: () => {
+        this.sound.toggleEnabled();
+        this.syncHudSettings();
+      },
+      onAudioSettings: (opts) => {
+        this.sound.setVolumes(opts);
+        if (opts.muted !== undefined) this.sound.setMuted(opts.muted);
+        this.syncHudSettings();
+      },
+      onSpawnSquadron: (vc, fac, cnt) => {
+        this.sim.spawnSandboxSquadron(vc, fac, cnt);
+        this.sound.playOrderConfirm();
+      },
+      onEnvSeverity: (sev) => {
+        this.sim.setEnvironmentalSeverity(sev);
+        this.syncHudSettings();
+      },
+      onAurealPhase: (ph) => {
+        if (this.activeTheater !== 'aureal-gate') this.mountTheater('aureal-gate');
+        this.sim.setAurealPhase(ph);
+      },
+      onToggleDirector: () => {
+        this.director.toggle();
+      },
+      onJumpBookmark: (bm) => {
+        this.director.jumpToBookmark(bm);
+      },
+      onStartReplay: () => {
+        this.startReplay();
+      },
+      onStopReplay: () => {
+        this.replay.stopPlayback(this.sim);
+      },
+      onReducedMotion: (en) => {
+        this.setReducedMotion(en);
+      },
+      onSensitivity: (m) => {
+        this.cameraRig.setSensitivity(m);
+        this.syncHudSettings();
+      },
+      onApplySeed: (s) => {
+        this.restart(s);
+      },
+      onToggleFullscreen: () => {
+        if (!document.fullscreenElement) {
+          void this.container.requestFullscreen?.().catch(() => {});
+        } else {
+          void document.exitFullscreen?.().catch(() => {});
+        }
+      },
+      bayPanel: this.bayPanel,
     });
 
     this.mountTheater('sector-te', 20261209);
@@ -190,6 +268,7 @@ export class StarsilkApp {
   private async loadVortenbray(): Promise<void> {
     try {
       this.catalog = await loadDraxisCatalog('./assets/draxis/registry.json');
+      this.bayPanel.setCatalog(this.catalog);
       const entry = this.catalog.get('012_vortenbray');
       if (!entry) {
         this.vortenbrayStatus = 'REJECTED: missing 012_vortenbray in registry';
@@ -245,6 +324,7 @@ export class StarsilkApp {
       else if (e.code === 'Digit2' && !e.shiftKey) this.cameraRig.setMode('command');
       else if (e.code === 'Digit3' && !e.shiftKey) this.cameraRig.setMode('free');
       else if (e.code === 'Digit4' && !e.shiftKey) this.cameraRig.setMode('cosmological');
+      else if (e.code === 'KeyC' && !e.shiftKey) this.director.toggle();
       else if (e.code === 'Space') {
         e.preventDefault();
         this.paused = !this.paused;
@@ -453,6 +533,9 @@ export class StarsilkApp {
     }
 
     this.activeTheater = theater;
+    this.replay.stopPlayback(this.sim);
+    this.bayPanel.unloadPreview();
+    this.director.reset();
     this.sim.reset(seed, theater, this.sim.state.mode);
     this.fleetVisual.clearDebris();
     this.eventBus.reset();
@@ -460,6 +543,8 @@ export class StarsilkApp {
     this.activeWaveIntensity = 0;
     this.hud.resetAftermath();
     this.hud.setTheaterValue(theater);
+    this.hud.setModeValue(this.sim.state.mode);
+    this.syncHudSettings();
 
     if (theater === 'aureal-gate') {
       this.vortenbrayCarrier.visible = false;
@@ -603,7 +688,7 @@ export class StarsilkApp {
         ? this.sim.state.vessels.find((v) => v.id === unitId && v.alive)
         : this.sim.state.vessels.find((v) => v.vesselClass === 'capital' && v.alive);
     if (!cap) return null;
-    this.sim.applyDirectCapitalDamage(cap.id, 3000, 'spine');
+    this.sim.applyDirectCapitalDamage(cap.id, 4500, 'spine');
     return cap.id;
   }
 
@@ -617,21 +702,78 @@ export class StarsilkApp {
   }
 
   public restart(seed = this.sim.state.seed): void {
+    this.replay.stopPlayback(this.sim);
+    this.bayPanel.unloadPreview();
+    this.director.reset();
     this.sim.reset(seed, this.activeTheater, this.sim.state.mode);
     this.fleetVisual.clearDebris();
     this.eventBus.reset();
     this.activeFlashIntensity = 0;
     this.activeWaveIntensity = 0;
     this.hud.resetAftermath();
+    this.hud.setModeValue(this.sim.state.mode);
+    this.syncHudSettings();
+  }
+
+  public setMode(mode: GameModeId): void {
+    this.replay.stopPlayback(this.sim);
+    this.bayPanel.unloadPreview();
+    this.director.reset();
+    if (mode === 'observatory') {
+      this.director.setEnabled(true);
+    }
+    this.sim.reset(this.sim.state.seed, this.activeTheater, mode);
+    this.fleetVisual.clearDebris();
+    this.eventBus.reset();
+    this.activeFlashIntensity = 0;
+    this.activeWaveIntensity = 0;
+    this.hud.resetAftermath();
+    this.hud.setModeValue(mode);
+    this.syncHudSettings();
+  }
+
+  public setReducedMotion(enabled: boolean): void {
+    this.trauma.reducedMotion = enabled;
+    this.cameraRig.setReducedMotion(enabled);
+    this.syncHudSettings();
+  }
+
+  private syncHudSettings(): void {
+    this.hud.syncSettingsValues({
+      audioEnabled: this.sound.getState().enabled,
+      reducedMotion: this.cameraRig.reducedMotion,
+      sensitivity: this.cameraRig.sensitivity,
+      envSeverity: this.sim.state.envSeverity,
+      seed: this.sim.state.seed,
+    });
+  }
+
+  public startReplay(): void {
+    const tape = this.replay.exportTape(this.sim);
+    this.paused = false;
+    this.bayPanel.unloadPreview();
+    this.fleetVisual.clearDebris();
+    this.eventBus.reset();
+    this.director.reset();
+    this.hud.resetAftermath();
+    this.replay.startPlayback(this.sim, tape);
   }
 
   private renderOnce(rawDt: number): void {
     if (!this.paused) {
-      this.sim.advance(rawDt * this.simSpeed);
+      if (this.replay.isPlaying()) {
+        const substeps = Math.max(1, Math.min(5, Math.round((rawDt * this.simSpeed) / FIXED_DT)));
+        for (let i = 0; i < substeps; i++) {
+          if (!this.replay.stepFixed(this.sim, FIXED_DT)) break;
+        }
+      } else {
+        this.sim.advance(rawDt * this.simSpeed);
+      }
       this.eventBus.step(rawDt * this.simSpeed);
     }
     this.trauma.step(rawDt);
 
+    const camRight = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion);
     for (const ev of this.sim.drainEvents()) {
       const origin = new THREE.Vector3(ev.position.x, ev.position.y, ev.position.z);
       if (ev.kind === 'capital_fracture' || ev.kind === 'debris_impact') {
@@ -644,6 +786,7 @@ export class StarsilkApp {
         this.activeWaveColor.setHex(col);
         this.activeWaveIntensity = 0.85;
         this.trauma.add(ev.kind === 'capital_fracture' ? 0.32 : 0.38);
+        this.sound.playSpatialEvent(ev.kind, ev.position, this.camera.position, camRight);
       } else if (ev.kind === 'vacuum_deletion') {
         const col = 0x70d8ff;
         this.eventBus.publish({ type: 'drakken_action', origin, energy: ev.energy, radius: ev.radius, propagationSpeed: 2200, color: col });
@@ -654,6 +797,7 @@ export class StarsilkApp {
         this.activeWaveColor.setHex(col);
         this.activeWaveIntensity = 0.85;
         this.trauma.add(0.2);
+        this.sound.playSpatialEvent(ev.kind, ev.position, this.camera.position, camRight);
       } else if (ev.kind === 'starsilk_weaponization' || ev.kind === 'heliocide_collapse') {
         const col = ev.kind === 'starsilk_weaponization' ? 0x00f0ff : 0xffaa33;
         this.eventBus.publish({ type: 'drakken_action', origin, energy: ev.energy, radius: ev.radius, propagationSpeed: 2800, color: col });
@@ -664,6 +808,7 @@ export class StarsilkApp {
         this.activeWaveColor.setHex(col);
         this.activeWaveIntensity = 0.85;
         this.trauma.add(ev.kind === 'heliocide_collapse' ? 0.34 : 0.24);
+        this.sound.playSpatialEvent(ev.kind, ev.position, this.camera.position, camRight);
       } else if (ev.kind === 'debris_cloud_entry') {
         this.lightRig.submitEmitter(origin, 0xff6e24, 2.8, 1650);
       }
@@ -679,7 +824,13 @@ export class StarsilkApp {
       this.lightRig.setWave(this.activeWaveOrigin, 0, 0, 0x000000, 0);
     }
 
+    if (!this.paused) {
+      this.director.update(rawDt, this.sim.state);
+    }
     this.cameraRig.update(rawDt);
+    this.bayPanel.update(this.paused ? 0 : rawDt);
+    this.sound.setPaused(this.paused);
+    this.sound.update(rawDt, this.sim.state);
 
     const lenses: ScreenLens[] = [];
     if (this.activeTheater === 'aureal-gate') {
@@ -776,6 +927,8 @@ export class StarsilkApp {
     const tel = this.sim.getTelemetry();
     const aftermath = this.sim.getAftermath();
     const { p50Ms, p95Ms } = this.governor.getPercentiles();
+    const dirStatus = this.director.getStatus();
+    const repState = this.replay.getState(this.sim);
     this.hud.update(this.sim.state, tel, aftermath, this.cameraRig.mode, this.paused, this.cameraRig.marquee, {
       fps: this.fpsSmoothed,
       p50Ms,
@@ -783,6 +936,12 @@ export class StarsilkApp {
       draws: this.renderer.info.render.calls,
       triangles: this.renderer.info.render.triangles,
       vortenbrayStatus: this.vortenbrayStatus,
+      directorEnabled: dirStatus.enabled,
+      directorLabel: dirStatus.currentLabel,
+      replayPlaying: repState.playing,
+      replayStep: repState.step,
+      replayEndStep: repState.endStep,
+      replayCmds: repState.commandCount,
     });
   }
 
@@ -944,7 +1103,13 @@ export class StarsilkApp {
         this.paused = paused;
       },
       advanceSimSteps: (n: number) => {
-        for (let i = 0; i < n; i++) this.sim.stepFixed(FIXED_DT);
+        for (let i = 0; i < n; i++) {
+          if (this.replay.isPlaying()) {
+            this.replay.stepFixed(this.sim, FIXED_DT);
+          } else {
+            this.sim.stepFixed(FIXED_DT);
+          }
+        }
       },
       forceVictoryCheckState: () => {
         const liners = this.sim.state.vessels.filter(
@@ -967,6 +1132,39 @@ export class StarsilkApp {
       restart: (seed?: number) => this.restart(seed),
       setTheater: (theater: TheaterId, seed?: number) => this.mountTheater(theater, seed),
       getTheater: () => this.activeTheater,
+      setMode: (mode: GameModeId) => this.setMode(mode),
+      getMode: () => this.sim.state.mode,
+      spawnSandboxSquadron: (vesselClass: VesselClass, faction: Faction, count: number) =>
+        this.sim.spawnSandboxSquadron(vesselClass, faction, count),
+      setEnvSeverity: (severity: number) => {
+        this.sim.setEnvironmentalSeverity(severity);
+        this.syncHudSettings();
+      },
+      openToolsTab: (tab: ToolsTabId) => this.hud.openToolsTab(tab),
+      closeToolsDrawer: () => this.hud.setToolsOpen(false),
+      getBayCounts: () => this.bayPanel.getCounts(),
+      bayLoadEntry: (id?: string) => this.bayPanel.loadEntryById(id),
+      bayUnload: () => this.bayPanel.unloadPreview(),
+      setDirectorEnabled: (enabled: boolean) => this.director.setEnabled(enabled),
+      getBookmarks: () => this.sim.state.bookmarks.map((b) => ({ ...b })),
+      jumpToBookmark: (index = 0) => {
+        const bm = this.sim.state.bookmarks[index];
+        if (bm) this.director.jumpToBookmark(bm);
+        return Boolean(bm);
+      },
+      startReplay: () => this.startReplay(),
+      getReplayState: () => this.replay.getState(this.sim),
+      setAudioEnabled: (enabled: boolean) => {
+        this.sound.setEnabled(enabled);
+        this.syncHudSettings();
+      },
+      getAudioState: () => this.sound.getState(),
+      setReducedMotion: (enabled: boolean) => this.setReducedMotion(enabled),
+      setCameraSensitivity: (mult: number) => {
+        this.cameraRig.setSensitivity(mult);
+        this.syncHudSettings();
+      },
+      setSeed: (seed: number) => this.restart(seed),
       getMemoryInfo: () => ({
         geometries: this.renderer.info.memory.geometries,
         textures: this.renderer.info.memory.textures,
@@ -1055,6 +1253,8 @@ export class StarsilkApp {
     this.cleanupHandlers.forEach((fn) => fn());
     this.cameraRig.dispose();
     this.hud.dispose();
+    this.bayPanel.dispose();
+    this.sound.dispose();
     this.vortenbrayInstance?.release();
     this.vortenbrayEffects.clearEffects();
     this.assetLoader.disposeAll();

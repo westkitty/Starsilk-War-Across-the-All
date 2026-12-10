@@ -238,6 +238,41 @@ export interface CommandRecord {
   targetId?: number | null;
 }
 
+export interface EventBookmark {
+  id: number;
+  time: number;
+  step: number;
+  theater: TheaterId;
+  kind: string;
+  label: string;
+  position: Vec3;
+}
+
+export interface ReplayCommandEntry {
+  step: number;
+  kind: 'order' | 'formation' | 'spawn' | 'fracture' | 'blossom' | 'aureal_phase' | 'env_severity';
+  unitIds?: number[];
+  order?: OrderType;
+  formation?: FormationType;
+  targetPos?: Vec3;
+  targetId?: number | null;
+  vesselClass?: VesselClass;
+  faction?: Faction;
+  count?: number;
+  aurealPhase?: AurealPhaseId;
+  envSeverity?: number;
+}
+
+export interface ReplayTape {
+  version: 1;
+  seed: number;
+  theater: TheaterId;
+  mode: GameModeId;
+  envSeverity: number;
+  endStep: number;
+  commands: ReplayCommandEntry[];
+}
+
 export interface TelemetrySnapshot {
   seed: number;
   theater: TheaterId;
@@ -260,6 +295,8 @@ export interface TelemetrySnapshot {
 export interface AftermathSummary {
   theater: TheaterId;
   mode: GameModeId;
+  modeLabel: string;
+  isNonCanonical: boolean;
   historicalDateLabel: string;
   localResult: 'victory' | 'defeat' | 'active';
   localReason: string;
@@ -284,6 +321,7 @@ export interface SimulationState {
   seed: number;
   theater: TheaterId;
   mode: GameModeId;
+  envSeverity: number;
   simTime: number;
   stepCount: number;
   vessels: VesselState[];
@@ -292,6 +330,7 @@ export interface SimulationState {
   beams: BeamEventState[];
   scars: ImpactScarState[];
   recentEvents: SimSpatialEvent[];
+  bookmarks: EventBookmark[];
   vortenbray: VortenbraySimState;
   pharosNode: PharosNodeState;
   aureal: AurealEventState;
@@ -299,6 +338,7 @@ export interface SimulationState {
   selectedIds: Set<number>;
   controlGroups: Map<number, number[]>;
   commandHistory: CommandRecord[];
+  replayCommands: ReplayCommandEntry[];
   nextId: number;
   deletedByVacuum: number;
   destroyedConventional: number;

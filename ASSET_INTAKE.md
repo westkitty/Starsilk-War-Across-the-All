@@ -76,6 +76,9 @@ Per R2 §6, authored alternatives from private production archives must never si
 
 ## 6. Unavailable / Blocked / Deferred Assets
 
-- **Character Art / Shard God Visuals (`starsilk-canon-approval-ledger`)**: `BLOCKED` (HTTP 403). Indirect presentation approved.
+- **Character Art / Shard God Visuals (`starsilk-canon-approval-ledger`)**: `BLOCKED` (HTTP 403). Indirect presentation active in Theater III.
 - **Third-Party Crew / Unrelated Donor Meshes** (`the-sixth-month-orbital-tomb` crew GLBs, `Shardling_Gallery`): `REJECTED` (unrequired / outside theater canon).
-- **Starsilk Musical Stems**: `NOT TESTED` in M0; musical asset indexes scheduled for audit in M6 before deciding between cleared stems vs procedural Web Audio score.
+- **Starsilk Musical Score Packages & Donor Audio Repositories**: `AUDITED — BLOCKED FOR PUBLIC REDISTRIBUTION`:
+  - Audited `STARSILK_MUSICAL_ASSET_INDEX.md` covering eight archived source packages (`STARSILK_MUSICAL_01_CORE_SCORE_2026-10-27.zip` through `05_REFERENCES_AND_LYRICS`, stored privately outside Git): full-mix entries contain complete vocal performances; `musical_motifs_and_themes/audition_candidates/*.wav` are documented as 18-second full-mix excerpts rather than isolated instrumental stems; the single exported instrumental WAV (`not_yours_to_take_instrumental.wav`) carries an explicit caveat regarding unverified residual vocal bleed; and no isolated public web-redistribution license clears packaging these recordings into public `dist/`.
+  - Audited public donor repositories: `westkitty/Starsilk_Leitmotif_Genome` (`README.md` documents zero ingested corpus / zero confirmed musical genes) and `westkitty/audiodrama_heliocide` (`license: null`, screenplay dialogue unsuitable as score).
+  - **Resolution**: Adopted original opt-in procedural Web Audio API synthesis and spatialized sensor sonification in `src/audio/soundEngine.ts` (zero `Math.random()`, separate Music / SFX / Ambience gains, alert ducking, and graceful silent playback), aligned with `westkitty/Heliocide_Viewer/src/audio/SoundSystem.ts`.

@@ -116,6 +116,11 @@ export class DrakkenAssetLoader {
       released = true;
       animator.dispose();
       root.traverse((o) => {
+        const sm = o as THREE.SkinnedMesh;
+        if (sm.isSkinnedMesh && sm.skeleton) {
+          sm.skeleton.boneTexture?.dispose();
+          sm.skeleton.dispose();
+        }
         const m = o as THREE.Mesh;
         if (!m.isMesh) return;
         const mats = Array.isArray(m.material) ? m.material : [m.material];

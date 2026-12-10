@@ -206,24 +206,25 @@ export function stepVortenbrayAndBlossoms(
   vb.position.z += vb.velocity.z * dt;
   vb.yaw = Math.atan2(vb.velocity.x, vb.velocity.z);
 
+  const sev = clamp(state.envSeverity ?? 1.0, 0.25, 2.0);
   // Cycle Vortenbray tactical phases cleanly: approach -> prepare -> action -> recovery
   const cycle = vb.phaseTimer % 22;
   if (cycle < 5) {
     vb.semantic = 'approach';
-    vb.pressureIntensity = 0.45;
+    vb.pressureIntensity = clamp(0.45 * sev, 0.15, 1.35);
   } else if (cycle < 10) {
     vb.semantic = 'prepare';
-    vb.pressureIntensity = 0.75;
+    vb.pressureIntensity = clamp(0.75 * sev, 0.25, 1.5);
   } else if (cycle < 16) {
     vb.semantic = 'action';
-    vb.pressureIntensity = 1.0;
+    vb.pressureIntensity = clamp(1.0 * sev, 0.35, 1.75);
   } else {
     vb.semantic = 'recovery';
-    vb.pressureIntensity = 0.55;
+    vb.pressureIntensity = clamp(0.55 * sev, 0.2, 1.35);
   }
 
   // Periodically open telegraphed Vacuum Blossoms around active flight corridors
-  vb.nextBlossomTimer -= dt;
+  vb.nextBlossomTimer -= dt * sev;
   if (vb.nextBlossomTimer <= 0 && state.blossoms.length < 4) {
     vb.nextBlossomTimer = rng.range(7.5, 11.5);
     // Bias toward clusters of elevated ships or stratospheric flight lanes near Vortenbray
