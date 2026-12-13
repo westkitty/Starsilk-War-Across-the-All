@@ -200,6 +200,8 @@ achieved at the same analysed aspect.
 | Challenge is actually graded | `src/cine/challenge.ts` + `tests/cineChallenge.test.ts`: per-dimension comparison against the best shipped figure, ties not counted as wins, incompatible aspects refused, and a Δ shown against the real baked metrics |
 | Review scrubbing is exact and fast | `tests/cineRewind.test.ts`: 7 seeks in scrub order land bit-identical (state + PRNG + bookmark counter) to an uninterrupted playthrough; a backwards seek re-runs ≤ 120 steps instead of replaying from step 0 |
 | Eclipse optics match the geometry | `tests/cineEclipseOptics.test.ts`: shadow radius and lens ring are read from the 940 m occulting sphere that `createPharosRubyEclipseSky` builds, not typed in |
+| Discrete stations are actually usable | `tests/cineStations.test.ts`: all 8 frame the node (≤100 % of frame height; the hand-placed set put 5 of 8 at 104–168 %), none inside solid geometry, all inside the free-camera bounds, and the eclipse corridor shot has the eclipse in frame |
+| Shipped evidence cannot be overwritten by viewing | `tests/cineEvidenceIntegrity.test.ts`: baked metrics, on-disk fixtures and the 1.6 canonical aspect stay identical; review points are fixed points of the interpolated clock |
 
 Automated checks:
 
@@ -207,7 +209,7 @@ Automated checks:
 npm run cine:verify     # offline evidence pipeline: chronology, coverage, footage, absences
 npx vitest run tests/cineCinematography.test.ts   # 12 focused cinematography tests
 npx vitest run tests/cineRewind.test.ts tests/cineChallenge.test.ts tests/cineEclipseOptics.test.ts
-npm test                # full suite (70 tests across 13 files)
+npm test                # full suite (86 tests across 15 files)
 npm run build           # tsc --noEmit && vite build (both entries)
 ```
 

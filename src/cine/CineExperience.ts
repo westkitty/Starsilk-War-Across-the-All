@@ -8,7 +8,6 @@ import { ReplayController } from '../replay/replayController';
 import {
   PHAROS_ECLIPSE_DIR,
   PHAROS_ECLIPSE_POS,
-  PHAROS_NODE_CENTER,
   PHAROS_OBSERVATORY_SITE,
 } from '../sim/pharosSystem';
 import { StellarLightRig } from '../visual/lightRig';
@@ -26,6 +25,13 @@ import { DraxisEffectController } from '../assets/draxisEffects';
 import { SOURCE_REPLAY_SEQUENCE, SourceReplayOracle, sourceReplayTape, type FootageEvent, type ReplayFrame } from './sourceReplay';
 import { CoverageTracker } from './coverage';
 import { ReplayRewinder } from './rewind';
+import {
+  CAMERA_BOUNDS,
+  discreteStations as buildDiscreteStations,
+  NODE_CLEARANCE_SHELLS,
+  resolveShells,
+  type DiscreteStation,
+} from './stations';
 import { challengeSentence, gradeChallenge, type ChallengeResult } from './challenge';
 import type { CoverageSummary } from './projection';
 import {
@@ -53,14 +59,6 @@ const ECLIPSE_LENS_CENTER = new THREE.Vector3(PHAROS_ECLIPSE_POS.x, PHAROS_ECLIP
 const ECLIPSE_LENS_STRENGTH = 0.42;
 /** Corona chromosphere ring radius (0.345 x 2,700 m) as a fraction of the 940 m limb. */
 const ECLIPSE_GLINT_FRACTION = 0.991;
-
-interface DiscreteStation {
-  label: string;
-  hint: string;
-  position: THREE.Vector3;
-  target: THREE.Vector3;
-  fov: number;
-}
 
 export class CineExperience {
   private readonly renderer: THREE.WebGLRenderer;
@@ -103,6 +101,8 @@ export class CineExperience {
   private referenceAspect = 16 / 9;
   // interior clearance shells, used only to keep a free camera out of solid hulls
   private readonly clearanceShells: Array<{ center: THREE.Vector3; radius: number }> = [];
+  /** Derived once; positions are pure functions of the shared theater constants. */
+  private readonly stations: DiscreteStation[] = buildDiscreteStations();
 
   // camera state
   private yaw = 0.16;
@@ -153,6 +153,8 @@ export class CineExperience {
   private reviewPlaying = false;
   private reviewHoldUntil = 0;
   private videoRecorder: MediaRecorder | null = null;
+  /** Set when a take ends with a live canvas recording, so its blob is delivered. */
+  private videoDeliverOnStop = false;
   private videoChunks: Blob[] = [];
   private readonly cleanup: Array<() => void> = [];
   private readonly container: HTMLElement;
@@ -285,15 +287,9 @@ export class CineExperience {
       const m = o as THREE.Mesh;
       if (m.isMesh) this.structuralMeshes.push(m);
     });
-    const node = new THREE.Vector3(PHAROS_NODE_CENTER.x, PHAROS_NODE_CENTER.y, PHAROS_NODE_CENTER.z);
-    this.clearanceShells.push(
-      { center: node.clone(), radius: 300 },
-      { center: node.clone().add(new THREE.Vector3(0, 0, 460)), radius: 680 },
-      { center: node.clone().add(new THREE.Vector3(0, 0, 80)), radius: 900 },
-      { center: node.clone().add(new THREE.Vector3(0, 0, -340)), radius: 1060 },
-      { center: node.clone().add(new THREE.Vector3(0, 0, 1280)), radius: 520 },
-      { center: node.clone().add(new THREE.Vector3(0, 0, -1320)), radius: 560 },
-    );
+    // One definition of the solid volumes, shared with the discrete stations, so
+    // a station can never be placed where the free camera is not allowed.
+    this.clearanceShells.push(...NODE_CLEARANCE_SHELLS);
     this.structuralReady = true;
   }
 
@@ -368,6 +364,17 @@ export class CineExperience {
     if (this.status === 'review') {
       // In review the same key toggles the recorded performance clock. Playback
       // is the non-scrubbing mode: the source replay catches up tick by tick.
+      // At the very end a "play" would be a no-op; rewind to the take start
+      // instead so the button always does something.
+      if (!this.reviewPlaying && this.reviewIndex >= 0) {
+        const manifest = this.allPaths[this.reviewIndex];
+        if (manifest && this.reviewT >= manifest.durationSeconds - 0.05) {
+          this.reviewT = 0;
+          this.hud.setReviewPosition(0, manifest.durationSeconds);
+          this.scrubbing = true;
+          this.seekSourceTo(0);
+        }
+      }
       this.reviewPlaying = !this.reviewPlaying;
       this.scrubbing = false;
       this.hud.setStatus(
@@ -433,7 +440,12 @@ export class CineExperience {
   }
 
   private finishRecording(announce: boolean): void {
+    // `attemptVideoExport` starts a take AND a canvas recording in one action. If
+    // the take then ends (REC again, or the 60 s cap) that recording used to be
+    // stopped but its promised file never handed over, because only the explicit
+    // stop path built the blob. Mark it for delivery first.
     if (this.videoRecorder && this.videoRecorder.state === 'recording') {
+      this.videoDeliverOnStop = true;
       try {
         this.videoRecorder.stop();
       } catch {
@@ -566,14 +578,8 @@ export class CineExperience {
     this.referenceCamera.aspect = this.camera.aspect;
     this.referenceCamera.updateProjectionMatrix();
     this.recomputeVisited(manifest);
-    this.lastSummary = manifest.metrics ?? this.evaluatePreset(index, false);
-    if (manifest.recordedAspect !== undefined && Math.abs(manifest.recordedAspect - this.camera.aspect) > 0.12) {
-      // The viewer's frame is meaningfully different from the analysed frame, so
-      // the honest thing is to re-measure rather than show a stale figure.
-      const { summary } = this.evaluatePath(manifest.samples, this.camera.aspect, true);
-      manifest.metrics = summary;
-      this.lastSummary = summary;
-    }
+    this.lastSummary = this.displayedMetrics(manifest);
+    this.lastSummaryName = manifest.performanceName;
     this.startReplayFromStep(0);
     this.sim.setRecordingEnabled(false);
     this.hud.setStatus(
@@ -633,6 +639,11 @@ export class CineExperience {
     }
     const pose = poseAt(manifest.samples, this.reviewT);
     if (!pose) return false;
+    // The clock writes the displayed position back into reviewT, which also
+    // feeds the pose lookup. Without snapping to the recorded transform the
+    // per-frame rounding (3 dp metres, 6 dp quaternion) compounds and review
+    // drifts from the performed path. Snapping keeps review exactly on it.
+    this.reviewT = pose.t;
     this.position.set(pose.position[0], pose.position[1], pose.position[2]);
     this.camera.position.copy(this.position);
     const q = new THREE.Quaternion(pose.rotation[0], pose.rotation[1], pose.rotation[2], pose.rotation[3]);
@@ -674,7 +685,7 @@ export class CineExperience {
     } else {
       this.liveVisibleIds.clear();
     }
-    this.lastSummary = manifest.metrics;
+    this.lastSummary = this.displayedMetrics(manifest);
     this.lastSummaryName = manifest.performanceName;
     if (this.lastSummary) {
       const bar = this.presetBarAt(this.lastSummary.aspect);
@@ -719,9 +730,9 @@ export class CineExperience {
     const accel = this.reducedMotion ? 2.2 : 4.2;
     this.velocity.lerp(desired, Math.min(1, dt * accel));
     this.position.addScaledVector(this.velocity, dt);
-    this.position.x = THREE.MathUtils.clamp(this.position.x, -6200, 6200);
-    this.position.y = THREE.MathUtils.clamp(this.position.y, 220, 3800);
-    this.position.z = THREE.MathUtils.clamp(this.position.z, -4600, 4200);
+    this.position.x = THREE.MathUtils.clamp(this.position.x, CAMERA_BOUNDS.x[0], CAMERA_BOUNDS.x[1]);
+    this.position.y = THREE.MathUtils.clamp(this.position.y, CAMERA_BOUNDS.y[0], CAMERA_BOUNDS.y[1]);
+    this.position.z = THREE.MathUtils.clamp(this.position.z, CAMERA_BOUNDS.z[0], CAMERA_BOUNDS.z[1]);
     this.resolveClearance();
 
     const targetFov = this.fov;
@@ -738,15 +749,9 @@ export class CineExperience {
   }
 
   private resolveClearance(): void {
-    for (const shell of this.clearanceShells) {
-      const d = this.position.distanceTo(shell.center);
-      if (d < shell.radius) {
-        const dir = new THREE.Vector3().subVectors(this.position, shell.center);
-        if (dir.lengthSq() < 1e-4) dir.set(0, 1, 0);
-        dir.normalize();
-        this.position.copy(shell.center).addScaledVector(dir, shell.radius);
-      }
-    }
+    // Settle across ALL volumes: pushing out of one shell used to be able to push
+    // straight into another, leaving the camera inside solid structure.
+    this.position.copy(resolveShells(this.position, this.clearanceShells));
   }
 
   private applyZoom(delta: number): void {
@@ -809,31 +814,10 @@ export class CineExperience {
   // Discrete placement
   // ---------------------------------------------------------------------------
   private discreteStations(): DiscreteStation[] {
-    const node = new THREE.Vector3(PHAROS_NODE_CENTER.x, PHAROS_NODE_CENTER.y, PHAROS_NODE_CENTER.z);
-    return [
-      { label: 'Observatory approach', hint: 'Wide establishing station matching the shipped observatory site', position: new THREE.Vector3(-1180, 1620, 2260), target: node.clone().add(new THREE.Vector3(0, 60, 260)), fov: 58 },
-      { label: 'Ring aperture', hint: 'On axis through the Fore Collar Ring', position: node.clone().add(new THREE.Vector3(0, 120, 1480)), target: node.clone().add(new THREE.Vector3(0, 40, 0)), fov: 46 },
-      { label: 'Upper assault lane', hint: 'Above the upper capital vector', position: new THREE.Vector3(-760, 2380, 1180), target: node.clone().add(new THREE.Vector3(-120, 620, 180)), fov: 50 },
-      { label: 'Lower penetration lane', hint: 'Beneath the lower capital vector', position: new THREE.Vector3(720, 360, 1180), target: node.clone().add(new THREE.Vector3(120, -560, 120)), fov: 50 },
-      { label: 'Citadel flank', hint: 'Lateral flank outside the Mid Citadel Ring', position: new THREE.Vector3(2180, 1500, -260), target: node.clone().add(new THREE.Vector3(0, 20, 60)), fov: 54 },
-      { label: 'Eclipse corridor', hint: 'Looking back along the Ruby Eclipse corridor', position: new THREE.Vector3(-1500, 2100, 1900), target: new THREE.Vector3(-620, 1500, -380), fov: 44 },
-      { label: 'Aft shroud', hint: 'Behind the Forward Node, aft shroud framing', position: new THREE.Vector3(-240, 1280, -2400), target: node.clone().add(new THREE.Vector3(0, 40, -320)), fov: 52 },
-      { label: 'Overwatch', hint: 'High overwatch across the whole node', position: new THREE.Vector3(0, 3300, 900), target: node.clone().add(new THREE.Vector3(0, 220, 0)), fov: 62 },
-    ];
-  }
-
-  private toggleDiscrete(): void {
-    this.discreteMode = !this.discreteMode;
-    if (this.discreteMode) {
-      this.hud.openDiscretePanel(
-        this.discreteStations().map((s) => ({ label: s.label, hint: s.hint })),
-        this.discreteIndex,
-      );
-      this.hud.setStatus('Discrete placement: pick a station with 1–8. Look is snapped, translation off — a fully static, accessible alternative.');
-    } else {
-      this.hud.closeDiscretePanel();
-      this.hud.setStatus('Discrete placement off: free camera restored.');
-    }
+    // Geometry-derived (see src/cine/stations.ts): each authored direction is
+    // placed at the distance that actually frames the node, clamped into the free
+    // camera envelope and pushed clear of solid volumes.
+    return this.stations;
   }
 
   private placeAtStation(index: number): void {
@@ -858,6 +842,20 @@ export class CineExperience {
       index,
     );
     this.hud.setStatus(`Station ${index + 1}: ${st.label}. ${st.hint}.`);
+  }
+
+  private toggleDiscrete(): void {
+    this.discreteMode = !this.discreteMode;
+    if (this.discreteMode) {
+      this.hud.openDiscretePanel(
+        this.discreteStations().map((s) => ({ label: s.label, hint: s.hint })),
+        this.discreteIndex,
+      );
+      this.hud.setStatus('Discrete placement: pick a station with 1–8. Look is snapped, translation off — a fully static, accessible alternative.');
+    } else {
+      this.hud.closeDiscretePanel();
+      this.hud.setStatus('Discrete placement off: free camera restored.');
+    }
   }
 
   private cycleShot(dir: number): void {
@@ -928,8 +926,11 @@ export class CineExperience {
 
     // Recorder + live coverage, only while a take is live.
     if (this.status === 'recording' && !reviewing) {
+      // Stamp with the take clock (this.clock), not wall time: the two diverge
+      // when a frame is clamped to 0.1 s or after a tab is backgrounded, and the
+      // manifest must describe the frames that actually exist.
       const sample = this.recorder.feed(
-        performance.now() / 1000,
+        this.recClock,
         state.stepCount,
         state.simTime,
         [this.camera.position.x, this.camera.position.y, this.camera.position.z],
@@ -1058,6 +1059,9 @@ export class CineExperience {
    */
   private readonly presetBarCache = new Map<string, CameraPathManifest[]>();
   private readonly pendingBars = new Set<string>();
+  /** Viewer-aspect re-measurements of a single path; never written into shipped data. */
+  private readonly remeasureCache = new Map<string, CoverageSummary>();
+  private readonly pendingRemeasures = new Set<string>();
   /** Performance name attached to the summary currently on the card. */
   private lastSummaryName = '';
 
@@ -1208,6 +1212,9 @@ export class CineExperience {
   }
 
   private attemptVideoExport(): void {
+    // One render first: canvas.captureStream before the first present captures a
+    // black frame into the exported clip.
+    this.renderOnce(0);
     const canvas = this.renderer.domElement;
     const streamApi = (canvas as HTMLCanvasElement & { captureStream?: (fps?: number) => MediaStream }).captureStream;
     if (typeof MediaRecorder === 'undefined' || typeof streamApi !== 'function') {
@@ -1225,20 +1232,29 @@ export class CineExperience {
           if (e.data.size > 0) this.videoChunks.push(e.data);
         };
         this.videoRecorder.onstop = () => {
-          const blob = new Blob(this.videoChunks, { type: 'video/webm' });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = 'starsilk-performed-take.webm';
-          a.click();
-          setTimeout(() => URL.revokeObjectURL(url), 2000);
-          this.hud.setStatus('Local video exported (WebM). Transform-sample recording is still the authoritative artifact.');
+          const deliver = this.videoDeliverOnStop;
+          this.videoDeliverOnStop = false;
           this.videoRecorder = null;
+          if (deliver && this.videoChunks.length > 0) {
+            const blob = new Blob(this.videoChunks, { type: 'video/webm' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'starsilk-performed-take.webm';
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 2000);
+            this.hud.setStatus('Local video exported (WebM). Transform-sample recording is still the authoritative artifact.');
+          }
           this.videoChunks = [];
         };
+        // Every stop path delivers the file: an explicit video-export stop as
+        // well as a take that ends early (REC again or the 60 s cap).
+        this.videoDeliverOnStop = true;
         this.videoRecorder.start();
         console.log('[cine] video export started');
       } catch (err) {
+        this.videoDeliverOnStop = false;
+        this.videoChunks = [];
         this.hud.setStatus(`Video export start failed: ${err instanceof Error ? err.message : String(err)}`);
         this.videoRecorder = null;
       }
@@ -1663,6 +1679,39 @@ export class CineExperience {
   }
 
   /**
+   * The summary the card should show for a path, at the viewer's aspect.
+   *
+   * Shipped evidence (the baked metrics and the exported fixtures) is measured at
+   * 1.6. When the viewer's frame differs meaningfully, this re-measures at the
+   * viewer's aspect in the background and shows the canonical figures meanwhile.
+   * It never writes the viewer's aspect back into the shipped manifest: doing so
+   * used to permanently overwrite `PRESET_PATHS[i].metrics` for the session, so
+   * the documented 6/6, 0.669 @1.6 figures silently became something else after
+   * the first review on a wide window.
+   */
+  private displayedMetrics(manifest: CameraPathManifest): CoverageSummary | null {
+    if (!manifest.metrics) return null;
+    const canonical = manifest.recordedAspect;
+    const measured = this.camera.aspect;
+    if (canonical === undefined || Math.abs(canonical - measured) <= 0.12) return manifest.metrics;
+
+    const key = `${manifest.performanceName}@${measured.toFixed(3)}`;
+    const exact = this.remeasureCache.get(key);
+    if (exact) return exact;
+    if (!this.pendingRemeasures.has(key)) {
+      this.pendingRemeasures.add(key);
+      setTimeout(() => {
+        this.pendingRemeasures.delete(key);
+        if (this.disposed) return;
+        const { summary } = this.evaluatePath(manifest.samples, measured, true);
+        this.remeasureCache.set(key, summary);
+        this.regrade();
+      }, 80);
+    }
+    return manifest.metrics;
+  }
+
+  /**
    * The shipped paths measured at `aspect`, or null while that measurement is
    * being prepared in the background (the caller then simply shows no grade).
    */
@@ -1707,14 +1756,36 @@ export class CineExperience {
   }
 
   /** Re-evaluates a shipped preset path against the live scene data and caches the metrics. */
+  /**
+   * Re-measures a path at its own canonical aspect and caches the result.
+   *
+   * For your own takes (which carry no shipped evidence) this defines the
+   * metrics. For the two shipped paths it must NOT overwrite the baked evidence:
+   * rewriting `PRESET_PATHS[i].metrics` replaced the documented 1.6 numbers with
+   * whatever aspect the viewer happened to be using, which is how the shipped
+   * coverage figure could silently stop matching the docs.
+   */
   public evaluatePreset(index: number, useRaycast = true): CoverageSummary | null {
     const manifest = this.allPaths[index];
     if (!manifest) return null;
+    const shipped = PRESET_PATHS.includes(manifest);
     const aspect = manifest.recordedAspect ?? this.analysisCamera(manifest.performanceName).aspect;
+    if (shipped) {
+      const key = `${manifest.performanceName}@${aspect.toFixed(3)}`;
+      const cached = this.remeasureCache.get(key);
+      if (cached) return cached;
+    }
     const { summary } = this.evaluatePath(manifest.samples, aspect, useRaycast);
-    manifest.recordedAspect = aspect;
-    manifest.metrics = summary;
-    if (this.status !== 'review') this.lastSummary = summary;
+    if (shipped) {
+      this.remeasureCache.set(`${manifest.performanceName}@${aspect.toFixed(3)}`, summary);
+    } else {
+      manifest.recordedAspect = aspect;
+      manifest.metrics = summary;
+    }
+    if (this.status !== 'review') {
+      this.lastSummary = summary;
+      this.lastSummaryName = manifest.performanceName;
+    }
     return summary;
   }
 

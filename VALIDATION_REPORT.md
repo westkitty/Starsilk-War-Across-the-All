@@ -85,8 +85,10 @@ modified for this work.
 | Challenge actually graded | `PASS` | `src/cine/challenge.ts`; best-shipped-figure bar per dimension, ties ≠ wins, cross-aspect grading refused (5 tests) |
 | Review seek exact + bounded | `PASS` | 7 seeks in scrub order bit-identical to an uninterrupted playthrough; backwards seek re-runs ≤120 steps instead of 1,400+; end-of-replay state never cached; repeat seeks are no-ops (7 tests) |
 | Eclipse optics match geometry | `PASS` | shadow radius = lens ring source = the 940 m sphere the sky builds (3 tests) |
+| Discrete stations frame the subject | `PASS` | 8 stations derived from perspective maths; ≤100 % frame fill, outside all solid volumes, inside camera bounds (8 tests) |
+| Shipped evidence immutable under review | `PASS` | baked metrics / disk fixtures / 1.6 aspect pinned; review clock is a fixed point (8 tests) |
 | Evaluation hot path | `PASS` | 93.5 → 37–42 µs/sample on the 1,021-sample take, identical coverage output (`docs/cine/evidence/performance.json`) |
-| Full regression suite | `PASS` | `npm test` → 70/70 (13 files) |
+| Full regression suite | `PASS` | `npm test` → 86/86 (15 files) |
 | HUD + renderer-independent scene graph boot | `PASS` | `tests/cineBootSmoke.test.ts` (jsdom): full HUD, coverage ledger, discrete panel, 161-mesh Forward Node, non-empty instanced fleet |
 | Production build (two entries) | `PASS` | `npm run build` → `dist/index.html` + `dist/cine.html` |
 | Asset / privacy validation | `PASS` | `npm run validate:assets` → 105 files clean |

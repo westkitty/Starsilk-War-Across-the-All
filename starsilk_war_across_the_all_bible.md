@@ -92,6 +92,18 @@ take measured at the viewer's aspect is re-measured in the background (~0.18 s
 of work deferred off the take-end frame) instead of comparing a 1.78 frame to a
 1.6 measurement.
 
+**Stations derived from geometry.** The eight discrete camera stations keep their
+authored names and directions but are now placed by perspective maths
+(`src/cine/stations.ts`): distance for a target frame fill, clamped into the free
+camera envelope, then settled clear of every solid volume. The hand-placed set
+framed the Forward Node at 104–168 % of frame height in five of eight stations —
+the subject did not fit — and put the "Ring aperture" camera inside the
+fore-collar clearance volume. The eclipse-corridor station was renamed honestly
+in intent and now has the eclipse 0.00/0.02 NDC away from frame centre, i.e.
+actually in shot. `resolveShells` is a fixed point: `resolve(resolve(x))` equals
+`resolve(x)`, which the first version was not (it could return a point stuck
+inside structure).
+
 **Deterministic rewind.** The core still has no seek, and the cine layer still
 does not add one. `src/cine/rewind.ts` checkpoints the simulation state *plus*
 the two engine fields that live outside it (PRNG word, bookmark high-water mark)

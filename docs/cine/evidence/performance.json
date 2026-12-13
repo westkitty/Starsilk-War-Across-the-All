@@ -1,17 +1,17 @@
 {
-  "measuredAt": "2026-12-13T00:55:16.260Z",
+  "measuredAt": "2026-12-13T01:17:36.173Z",
   "provenance": "Node (vite-node) on the build machine, software only. \"before\" = the code as committed in a417123, measured with the same harness before this pass changed it.",
   "evaluation": {
     "samples": 1021,
     "beforeMsPerSample": 0.0935,
-    "afterMsPerSample": 0.0428,
+    "afterMsPerSample": 0.0339,
     "note": "Per-sample path evaluation (frustum gate + framing + occlusion) for the 1,021-sample take. Before: a PerspectiveCamera and a Frustum were allocated per subject per sample. After: one reused camera, one frustum per sample, identical output."
   },
   "rewind": {
-    "beforeFullReplayMs": 1414.1,
-    "beforeMsPerStep": 0.5892,
+    "beforeFullReplayMs": 1503.8,
+    "beforeMsPerStep": 0.6266,
     "checkpoints": 19,
-    "backwardsSeekMs": 124.68,
+    "backwardsSeekMs": 123.14,
     "stepsAfterBackwardsSeek": 100,
     "note": "Backwards review seek. Before: restart at step 0 and replay to the target. After: restore the nearest checkpoint (state + PRNG word + bookmark high-water mark) and step at most one spacing."
   }
