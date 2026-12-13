@@ -213,7 +213,7 @@ describe('STRINGENCY · coverage is genuine and performance-dependent', () => {
 
 describe('STRINGENCY · exported shot-path manifests', () => {
   it('shipped evidence files exist and are internally consistent', () => {
-    for (const file of ['path-a-shot-path.fixture.json', 'path-b-shot-path.fixture.json', 'source-replay.json', 'measured.json', 'preset-metrics.json']) {
+    for (const file of ['path-a-shot-path.fixture.json', 'path-b-shot-path.fixture.json', 'source-replay.json', 'measured.json', 'preset-metrics.json', 'performance.json']) {
       const abs = path.join(EVIDENCE, file);
       expect(fs.existsSync(abs), file).toBe(true);
     }
@@ -240,6 +240,13 @@ describe('STRINGENCY · exported shot-path manifests', () => {
         expect(k.fov).toBeGreaterThan(10);
       }
     }
+    // The measured cost record must stay attached to a real comparison, not a claim.
+    const perf = JSON.parse(fs.readFileSync(path.join(EVIDENCE, 'performance.json'), 'utf8'));
+    expect(perf.evaluation.samples).toBeGreaterThan(1000);
+    expect(perf.evaluation.beforeMsPerSample).toBeGreaterThan(perf.evaluation.afterMsPerSample);
+    expect(perf.rewind.backwardsSeekMs).toBeLessThan(perf.rewind.beforeFullReplayMs);
+    expect(perf.rewind.checkpoints).toBeGreaterThan(0);
+    expect(perf.provenance).toMatch(/before/i);
     const measured = JSON.parse(fs.readFileSync(path.join(EVIDENCE, 'measured.json'), 'utf8'));
     expect(measured.note).toMatch(/heuristic/i);
     expect(measured.paths).toHaveLength(2);

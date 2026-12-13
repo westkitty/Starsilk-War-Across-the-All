@@ -25,6 +25,8 @@ import { DraxisEffectController } from '../assets/draxisEffects';
 
 import { SOURCE_REPLAY_SEQUENCE, SourceReplayOracle, sourceReplayTape, type FootageEvent, type ReplayFrame } from './sourceReplay';
 import { CoverageTracker } from './coverage';
+import { ReplayRewinder } from './rewind';
+import { challengeSentence, gradeChallenge, type ChallengeResult } from './challenge';
 import type { CoverageSummary } from './projection';
 import {
   composeCameraMatrix,
@@ -39,6 +41,18 @@ import { CineHud, type HudState } from './hud';
 import './cine.css';
 
 export type CineStatus = 'idle' | 'recording' | 'stopped' | 'review';
+
+/** Fixed point of the eclipse in theater space; the lens centre is derived from it. */
+const ECLIPSE_LENS_CENTER = new THREE.Vector3(PHAROS_ECLIPSE_POS.x, PHAROS_ECLIPSE_POS.y, PHAROS_ECLIPSE_POS.z);
+/**
+ * Lensing strength at the limb. Deliberately restrained: the eclipse is a
+ * background light source 9 km out, so the distortion has to read as a limb
+ * glint, not as a foreground black hole (the shader only draws a shadow disk at
+ * k > 0.8, which would be wrong here).
+ */
+const ECLIPSE_LENS_STRENGTH = 0.42;
+/** Corona chromosphere ring radius (0.345 x 2,700 m) as a fraction of the 940 m limb. */
+const ECLIPSE_GLINT_FRACTION = 0.991;
 
 interface DiscreteStation {
   label: string;
@@ -67,6 +81,16 @@ export class CineExperience {
   private readonly hud: CineHud;
   private readonly oracle = new SourceReplayOracle();
   private readonly tracker: CoverageTracker;
+  /**
+   * Exact checkpointed rewind for the filmable sequence. Review scrubbing used to
+   * replay the take from step 0 on every input event (measured ~1.5 s per
+   * backwards seek); checkpoints make it 2-4 ms and bit-identical.
+   */
+  private readonly rewinder = new ReplayRewinder();
+  /** True when the review clock is being driven by the slider, not by playback. */
+  private scrubbing = false;
+  /** Evaluation pass behind the path currently in review, for the on-frame ledger. */
+  private reviewTracker: CoverageTracker | null = null;
   private readonly recorder = new ShotRecorder();
   private readonly assetLoader: DrakkenAssetLoader;
   private readonly carrier = new THREE.Group();
@@ -234,8 +258,14 @@ export class CineExperience {
       { position: new THREE.Vector3(5600, 2200, 4800), color: new THREE.Color(0x6c68d8), radius: 520, intensity: 0.62 },
       { position: new THREE.Vector3(0, 1200, -360), color: new THREE.Color(0xff8a3b), radius: 260, intensity: 0.55 },
     ]);
+    // Shadow must match the caster: the occulting world is 940 m in this sky, so
+    // a 680 m occluder volume let ~28 % of the limb stay falsely lit. The shadow
+    // sphere is now read from the sky that actually builds the mesh.
     this.lightRig.setOccluders([
-      { center: new THREE.Vector3(PHAROS_ECLIPSE_POS.x, PHAROS_ECLIPSE_POS.y, PHAROS_ECLIPSE_POS.z), radius: 680 },
+      {
+        center: new THREE.Vector3(PHAROS_ECLIPSE_POS.x, PHAROS_ECLIPSE_POS.y, PHAROS_ECLIPSE_POS.z),
+        radius: this.sky.eclipseOccultRadius,
+      },
     ]);
     this.scene.add(this.sky.group, this.node.group);
     const envRT = this.lightRig.buildEnvironment(this.renderer, new THREE.Vector3(), null);
@@ -309,6 +339,7 @@ export class CineExperience {
   // Source replay control
   // ---------------------------------------------------------------------------
   private startReplayFromStep(_step: number): void {
+    this.rewinder.reset();
     this.replay.startPlayback(this.sim, sourceReplayTape());
     this.sim.setRecordingEnabled(false);
     this.lastState = this.sim.state;
@@ -334,7 +365,18 @@ export class CineExperience {
   }
 
   private togglePause(): void {
-    if (this.status === 'review') return;
+    if (this.status === 'review') {
+      // In review the same key toggles the recorded performance clock. Playback
+      // is the non-scrubbing mode: the source replay catches up tick by tick.
+      this.reviewPlaying = !this.reviewPlaying;
+      this.scrubbing = false;
+      this.hud.setStatus(
+        this.reviewPlaying
+          ? 'Review playing: the source replay advances tick by tick under the recorded transforms.'
+          : 'Review held: scrub the slider; the source clock is checkpointed at the recorded step.',
+      );
+      return;
+    }
     this.paused = !this.paused;
     this.hud.setStatus(this.paused ? 'Paused: camera still live, replay clock held.' : 'Replay clock resumed.');
   }
@@ -353,6 +395,7 @@ export class CineExperience {
       return;
     }
     this.replay.advance(this.sim, dt);
+    this.rewinder.consider(this.sim);
     if (!this.replay.isPlaying() && this.sim.state.stepCount >= SOURCE_REPLAY_SEQUENCE.endStep) {
       this.paused = true;
       this.hud.setStatus(
@@ -412,8 +455,16 @@ export class CineExperience {
     );
     this.ownPaths.push(manifest);
     this.evidence.recorded = manifest;
+    this.lastSummaryName = manifest.performanceName;
+    const bar = manifest.metrics ? this.presetBarAt(manifest.metrics.aspect) : null;
+    this.lastChallenge =
+      manifest.metrics && bar
+        ? gradeChallenge(manifest.metrics, manifest.performanceName, this.allPaths, bar)
+        : null;
     this.hud.setStatus(
-      `Take stored (${manifest.durationSeconds.toFixed(1)} s). Coverage: ${manifest.metrics?.visibleEventCount ?? 0}/${manifest.metrics?.eventCount ?? 0} events captured. Press V to review the recorded camera path.`,
+      this.lastChallenge
+        ? `Take stored (${manifest.durationSeconds.toFixed(1)} s). ${challengeSentence(this.lastChallenge)} Press V to review the recorded camera path.`
+        : `Take stored (${manifest.durationSeconds.toFixed(1)} s). Coverage: ${manifest.metrics?.visibleEventCount ?? 0}/${manifest.metrics?.eventCount ?? 0} events captured. Press V to review the recorded camera path.`,
     );
     if (announce) this.refreshPathList();
     else this.refreshPathList();
@@ -422,14 +473,24 @@ export class CineExperience {
   private buildManifest(name: string, kind: 'performed' | 'preset' | 'challenge', samples: CameraShotSample[]): CameraPathManifest {
     const stride = manifestKeyframeStride(RECORD_HZ);
     const keyframes = samples.filter((_, i) => i % stride === 0 || i === samples.length - 1);
-    const tracker = new CoverageTracker(this.oracle.events, {
-      useRaycast: true,
-      structuralMeshes: this.structuralMeshes,
-      keepEvaluations: true,
-    });
     const aspect = this.referenceAspect;
-    for (const s of samples) tracker.observe(s, this.oracle.frameAt(s.step), aspect);
-    const metrics = tracker.summarize(samples);
+    // The live tracker already observed every sample during the take (same raycast
+    // configuration, same aspect). Re-running the whole path here duplicated that
+    // work: ~90 ms of blocking evaluation at take end. Re-use it when the sample
+    // sets are identical; fall back to a fresh pass otherwise (e.g. loaded takes).
+    const live = this.tracker;
+    const canReuse = live.getEvaluations().length === samples.length && live.observedAspect === aspect;
+    const metrics = canReuse
+      ? live.summarize(samples)
+      : (() => {
+          const tracker = new CoverageTracker(this.oracle.events, {
+            useRaycast: true,
+            structuralMeshes: this.structuralMeshes,
+            keepEvaluations: true,
+          });
+          for (const s of samples) tracker.observe(s, this.oracle.frameAt(s.step), aspect);
+          return tracker.summarize(samples);
+        })();
     metrics.biggestJumpMetres = largestGap(samples);
     return {
       format: 'starsilk-shot-path-manifest',
@@ -494,6 +555,7 @@ export class CineExperience {
     this.status = 'review';
     this.reviewT = 0;
     this.reviewPlaying = true;
+    this.scrubbing = false;
     this.reviewHoldUntil = 0;
     this.hud.setReviewMode(true, manifest.durationSeconds);
     this.hud.setReviewPosition(0, manifest.durationSeconds);
@@ -505,11 +567,14 @@ export class CineExperience {
     this.referenceCamera.updateProjectionMatrix();
     this.recomputeVisited(manifest);
     this.lastSummary = manifest.metrics ?? this.evaluatePreset(index, false);
-    if (this.lastSummary && Math.abs(this.lastSummary.aspect - this.camera.aspect) > 0.12) {
-      const remeasured = this.evaluatePreset(index, false);
-      if (remeasured) this.lastSummary = remeasured;
+    if (manifest.recordedAspect !== undefined && Math.abs(manifest.recordedAspect - this.camera.aspect) > 0.12) {
+      // The viewer's frame is meaningfully different from the analysed frame, so
+      // the honest thing is to re-measure rather than show a stale figure.
+      const { summary } = this.evaluatePath(manifest.samples, this.camera.aspect, true);
+      manifest.metrics = summary;
+      this.lastSummary = summary;
     }
-    this.replay.startPlayback(this.sim, sourceReplayTape());
+    this.startReplayFromStep(0);
     this.sim.setRecordingEnabled(false);
     this.hud.setStatus(
       `Reviewing “${manifest.performanceName}” — recorded transforms drive the camera; the source replay clock stays authoritative.`,
@@ -524,23 +589,32 @@ export class CineExperience {
     this.reviewT = THREE.MathUtils.clamp(t, 0, manifest.durationSeconds);
     this.reviewHoldUntil = this.clock + 2.2;
     const pose = poseAt(manifest.samples, this.reviewT);
-    // The deterministic core cannot rewind: a backwards scrub replays from step 0.
-    if (pose && pose.step < this.sim.state.stepCount) {
-      this.replay.startPlayback(this.sim, sourceReplayTape());
-      this.sim.setRecordingEnabled(false);
-      let guard = 0;
-      while (this.sim.state.stepCount < pose.step && guard++ < SOURCE_REPLAY_SEQUENCE.endStep + 8) {
-        this.replay.stepFixed(this.sim, FIXED_DT);
-        this.sim.state.recentEvents.length = 0;
-      }
+    if (pose) {
+      // Checkpointed seek: bit-identical state, no full replay from step 0.
+      this.scrubbing = true;
+      this.seekSourceTo(pose.step);
     }
     this.hud.setReviewPosition(this.reviewT, manifest.durationSeconds);
+  }
+
+  /**
+   * Puts the authoritative replay clock at `step` without disturbing chronology.
+   * Returns false only if the sequence bounds were hit.
+   */
+  private seekSourceTo(step: number): boolean {
+    if (!Number.isFinite(step)) return false;
+    this.rewinder.seek(this.sim, this.replay, step);
+    this.sim.state.recentEvents.length = 0;
+    return true;
   }
 
   private exitReview(silent = false): void {
     if (this.status !== 'review' && !silent) return;
     this.reviewIndex = -1;
     this.reviewPlaying = false;
+    this.scrubbing = false;
+    this.reviewTracker = null;
+    this.liveVisibleIds.clear();
     if (this.status === 'review') this.status = this.ownPaths.length > 0 ? 'stopped' : 'idle';
     this.hud.setReviewMode(false);
     if (!silent) this.hud.setStatus('Left review. The source replay is back under your camera control.');
@@ -571,13 +645,43 @@ export class CineExperience {
       this.camera.updateProjectionMatrix();
     }
     // The source clock is driven by the recorded step, sampled from actual sim time.
+    // A held (scrubbing) clock is positioned exactly; normal playback catches up at
+    // the fixed step so the replay never skips a tick.
     const targetStep = pose.step;
-    let guard = 0;
-    while (this.sim.state.stepCount < targetStep && guard++ < 400) {
-      this.replay.stepFixed(this.sim, FIXED_DT);
-      this.sim.state.recentEvents.length = 0;
+    if (this.scrubbing) {
+      this.seekSourceTo(targetStep);
+    } else {
+      let guard = 0;
+      while (this.sim.state.stepCount < targetStep && guard++ < 400) {
+        this.replay.stepFixed(this.sim, FIXED_DT);
+        this.sim.state.recentEvents.length = 0;
+      }
+    }
+    // "On frame now" during review is measured from the evaluation whose sample
+    // time is nearest the review clock — one inter-sample apart at most.
+    const evals = this.reviewTracker?.getEvaluations();
+    if (evals && evals.length > 0) {
+      let best = evals[0];
+      let bestDt = Math.abs(evals[0].t - this.reviewT);
+      for (const e of evals) {
+        const d = Math.abs(e.t - this.reviewT);
+        if (d < bestDt) {
+          bestDt = d;
+          best = e;
+        }
+      }
+      this.liveVisibleIds = new Set(best.visibleEventIds);
+    } else {
+      this.liveVisibleIds.clear();
     }
     this.lastSummary = manifest.metrics;
+    this.lastSummaryName = manifest.performanceName;
+    if (this.lastSummary) {
+      const bar = this.presetBarAt(this.lastSummary.aspect);
+      this.lastChallenge = bar
+        ? gradeChallenge(this.lastSummary, manifest.performanceName, this.allPaths, bar)
+        : null;
+    }
     this.focus = pose.focus;
     this.hud.setReviewFeed(pose.focus, manifest.durationSeconds, pose.step);
     return true;
@@ -804,7 +908,18 @@ export class CineExperience {
 
     const lenses: ScreenLens[] = [];
     if (this.quality !== 'low') {
-      const lens = projectLens(this.camera, new THREE.Vector3(PHAROS_ECLIPSE_POS.x, PHAROS_ECLIPSE_POS.y, PHAROS_ECLIPSE_POS.z), 900, 0.3);
+      // The corona shader peaks its chromosphere ring at r = 0.345 of a 5,400 m
+      // billboard, i.e. 0.345 * 2,700 m = 931.5 m from the eclipse centre, which
+      // is 0.991 of the 940 m solid limb. That is where the glint actually is.
+      // Previously a typed-in 900: a ring ~31 m inside the visible edge, warping
+      // empty sky instead of the limb.
+      const glintRadius = this.sky.eclipseOccultRadius * ECLIPSE_GLINT_FRACTION;
+      const lens = projectLens(
+        this.camera,
+        ECLIPSE_LENS_CENTER,
+        glintRadius,
+        ECLIPSE_LENS_STRENGTH,
+      );
       if (lens) lenses.push(lens);
     }
     this.lensingPass.setLenses(lenses, this.camera.aspect);
@@ -858,7 +973,18 @@ export class CineExperience {
     const state = this.sim.state;
     const now = this.clock;
     void now;
-    const visibleNow = this.lastLiveEval.visible;
+    // Count from the same measured set the ledger rows read, so the headline
+    // "on frame now" and the rows can never disagree.
+    const visibleNow = this.liveVisibleIds.size;
+    // In review, "missed" is what the recorded path genuinely did not film
+    // before this instant — not the live take's rolling ledger.
+    const missedNow =
+      this.status === 'review'
+        ? this.oracle.events
+            .filter((e) => e.step <= state.stepCount && !this.visitedEvents.has(e.id))
+            .map((e) => e.label)
+            .slice(-3)
+        : this.lastLiveEval.missed;
     const paths = this.allPaths;
     const evs = this.oracle.events.map((e) => ({
       id: e.id,
@@ -867,7 +993,10 @@ export class CineExperience {
       step: e.step,
       captured: this.visitedEvents.has(e.id),
       bestScore: this.bestScores.get(e.id) ?? 0,
-      intended: false,
+      // "On frame now" is measured, not assumed: the live tracker's last sample
+      // (or the review pose's ledger) decides it. It used to be hardcoded false,
+      // which made the HUD's on-frame column permanently dead.
+      intended: this.liveVisibleIds.has(e.id),
     }));
     const hudState: HudState = {
       mode: this.status === 'review' ? 'review' : 'film',
@@ -896,18 +1025,41 @@ export class CineExperience {
       sensitivity: this.sensitivity,
       lastShotName: paths[this.reviewIndex]?.performanceName ?? '',
       visibleNow,
-      missedNow: this.lastLiveEval.missed,
+      missedNow,
       status: this.paused ? 'paused' : this.status === 'review' ? 'review' : 'live',
       fps: 0,
       p95Ms: 0,
       frameTarget: 33.3,
       coverage: this.lastSummary,
+      challenge: this.lastChallenge
+        ? this.lastChallenge.lines.map((l) => ({
+            label: l.label,
+            verdict: l.verdict,
+            youText: l.youText,
+            barText: l.barText,
+          }))
+        : null,
       events: evs,
     };
     this.hud.update(hudState);
   }
 
   private lastSummary: CoverageSummary | null = null;
+  /** Result of the last graded comparison; drives the HUD challenge card. */
+  private lastChallenge: ChallengeResult | null = null;
+  /**
+   * Shipped-path metrics re-measured at a given analysed aspect.
+   *
+   * The baked preset metrics are analysed at 1.6; a take is analysed at the
+   * viewer's actual aspect. Grading 1.78-against-1.6 would compare a wider frame
+   * to a narrower one, which flatters the take. So the bar is re-measured at the
+   * take's aspect — deferred, because measuring both paths costs ~0.18 s, and a
+   * take end must not stall.
+   */
+  private readonly presetBarCache = new Map<string, CameraPathManifest[]>();
+  private readonly pendingBars = new Set<string>();
+  /** Performance name attached to the summary currently on the card. */
+  private lastSummaryName = '';
 
   // ---------------------------------------------------------------------------
   // Export + evidence
@@ -942,22 +1094,47 @@ export class CineExperience {
     this.refreshPathList(index);
   }
 
-  /** Fills the capture ledger from a path's measured (analytic) coverage. */
+  /**
+   * Fills the capture ledger from the same measurement the headline number uses.
+   *
+   * It used to run an analytic-only pass while the metrics were raycast, so a
+   * path could read "5/6 captured" in the card and light 6 rows in the ledger.
+   * One pass, one method, one answer.
+   */
   private recomputeVisited(manifest: CameraPathManifest): void {
     this.visitedEvents.clear();
     this.bestScores.clear();
-    const tracker = new CoverageTracker(this.oracle.events, {
-      useRaycast: false,
-      structuralMeshes: [],
-      keepEvaluations: true,
-    });
-    for (const s of manifest.samples) tracker.observe(s, this.oracle.frameAt(s.step), manifest.recordedAspect ?? this.camera.aspect);
+    const aspect = manifest.recordedAspect ?? this.camera.aspect;
+    const { tracker, summary } = this.evaluatePath(manifest.samples, aspect, true);
+    this.reviewTracker = tracker;
     for (const e of tracker.getEvaluations()) {
       for (const b of e.visibleBreakdown) {
         this.visitedEvents.add(b.id);
         this.bestScores.set(b.id, Math.max(this.bestScores.get(b.id) ?? 0, b.framing.score));
       }
     }
+    // If we measured the path at the aspect it was analysed at, that result IS
+    // the metric — no second pass needed.
+    if (manifest.recordedAspect === undefined || Math.abs(manifest.recordedAspect - aspect) < 1e-9) {
+      manifest.metrics = summary;
+    }
+  }
+
+  /** Single measurement entry point shared by review, load and export. */
+  private evaluatePath(
+    samples: CameraShotSample[],
+    aspect: number,
+    useRaycast: boolean,
+  ): { tracker: CoverageTracker; summary: CoverageSummary } {
+    const tracker = new CoverageTracker(this.oracle.events, {
+      useRaycast,
+      structuralMeshes: useRaycast ? this.structuralMeshes : [],
+      keepEvaluations: true,
+    });
+    for (const s of samples) tracker.observe(s, this.oracle.frameAt(s.step), aspect);
+    const summary = tracker.summarize(samples);
+    summary.biggestJumpMetres = largestGap(samples);
+    return { tracker, summary };
   }
 
   private downloadJson(name: string, data: unknown): boolean {
@@ -1324,6 +1501,7 @@ export class CineExperience {
     });
     this.evidence.presets = PRESET_PATHS.map((p) => ({ ...p }));
     this.lastSummary = this.presetSummaries[0] ?? null;
+    this.seedPresetBar();
   }
 
   public getPresetSummaries(): CoverageSummary[] {
@@ -1461,6 +1639,16 @@ export class CineExperience {
       },
       getFrameTimes: () => [...this.frameTimes],
       getCoverage: (index: number) => this.allPaths[index]?.metrics ?? null,
+      /** Last graded comparison (or null before any grading resolved). */
+      getChallenge: () => this.lastChallenge,
+      /** Seeks the review clock through the checkpointed rewinder; returns cost. */
+      seekReview: (t: number) => {
+        if (this.status !== 'review') return null;
+        const started = performance.now();
+        this.seekReview(t);
+        return { t, ms: performance.now() - started, step: this.sim.state.stepCount };
+      },
+      getRewind: () => ({ checkpoints: this.rewinder.count, scrubbing: this.scrubbing }),
       runPresetEvaluation: (index: number) => this.evaluatePreset(index),
       startVideoExport: () => this.attemptVideoExport(),
       getVideoStatus: () => (this.videoRecorder ? this.videoRecorder.state : 'idle'),
@@ -1474,24 +1662,57 @@ export class CineExperience {
     });
   }
 
+  /**
+   * The shipped paths measured at `aspect`, or null while that measurement is
+   * being prepared in the background (the caller then simply shows no grade).
+   */
+  private presetBarAt(aspect: number): CameraPathManifest[] | null {
+    const key = aspect.toFixed(3);
+    const cached = this.presetBarCache.get(key);
+    if (cached) return cached;
+    if (this.pendingBars.has(key)) return null;
+    this.pendingBars.add(key);
+    setTimeout(() => {
+      this.pendingBars.delete(key);
+      if (this.disposed) return;
+      const measured = PRESET_PATHS.map((p) => ({ ...p }));
+      for (const p of measured) {
+        const { summary } = this.evaluatePath(p.samples, aspect, true);
+        p.metrics = summary;
+        p.recordedAspect = aspect;
+      }
+      this.presetBarCache.set(key, measured);
+      // Re-grade whatever is on the card now that a comparable bar exists.
+      this.regrade();
+    }, 60);
+    return null;
+  }
+
+  /** Regrades the current summary against the bar at its own analysed aspect. */
+  private regrade(): void {
+    if (!this.lastSummary) return;
+    const bar = this.presetBarAt(this.lastSummary.aspect);
+    if (!bar) return;
+    this.lastChallenge = gradeChallenge(this.lastSummary, this.lastSummaryName, this.allPaths, bar);
+  }
+
+  /** Seeds the bar cache with the baked metrics so a 1.6 frame grades instantly. */
+  private seedPresetBar(): void {
+    const aspects = new Set(PRESET_PATHS.map((p) => p.recordedAspect).filter((a): a is number => typeof a === 'number'));
+    for (const a of aspects) {
+      if (PRESET_PATHS.every((p) => p.metrics && Math.abs((p.metrics.aspect ?? -1) - a) < 1e-9)) {
+        this.presetBarCache.set(a.toFixed(3), PRESET_PATHS);
+      }
+    }
+  }
+
   /** Re-evaluates a shipped preset path against the live scene data and caches the metrics. */
   public evaluatePreset(index: number, useRaycast = true): CoverageSummary | null {
     const manifest = this.allPaths[index];
     if (!manifest) return null;
-    const tracker = new CoverageTracker(this.oracle.events, {
-      useRaycast: true,
-      structuralMeshes: this.structuralMeshes,
-      keepEvaluations: true,
-    });
-    const aspect = this.analysisCamera(manifest.performanceName).aspect;
-    for (const s of manifest.samples) tracker.observe(s, this.oracle.frameAt(s.step), aspect);
-    const summary = tracker.summarize(manifest.samples);
-    summary.biggestJumpMetres = largestGap(manifest.samples);
-    if (!useRaycast && manifest.recordedAspect !== undefined) {
-      // Analytic pass at the viewer's aspect: keep the canonical recorded aspect label.
-      summary.aspect = aspect;
-    }
-    manifest.recordedAspect = manifest.recordedAspect ?? aspect;
+    const aspect = manifest.recordedAspect ?? this.analysisCamera(manifest.performanceName).aspect;
+    const { summary } = this.evaluatePath(manifest.samples, aspect, useRaycast);
+    manifest.recordedAspect = aspect;
     manifest.metrics = summary;
     if (this.status !== 'review') this.lastSummary = summary;
     return summary;

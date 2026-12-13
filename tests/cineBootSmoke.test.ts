@@ -71,6 +71,10 @@ describe('STRINGENCY construction smoke', () => {
       reducedMotion: false, discreteMode: false, stableCamera: false, sensitivity: 1,
       lastShotName: '', visibleNow: 1, missedNow: [], status: 'live', fps: 60, p95Ms: 16,
       frameTarget: 33.3, coverage: PRESET_PATHS[0].metrics,
+      challenge: [
+        { label: 'Events captured', verdict: 'better', youText: '6/6', barText: '6/6' },
+        { label: 'Mean framing', verdict: 'worse', youText: '0.41', barText: '0.67' },
+      ],
       events: oracle.events.map((e, i) => ({ id: e.id, label: e.label, time: e.time, step: e.step, captured: i < 3, bestScore: 0.5, intended: false })),
     });
 
@@ -80,6 +84,10 @@ describe('STRINGENCY construction smoke', () => {
     expect(text).toContain('STRINGENCY');
     expect(text).toContain('Coverage · scene-data heuristics');
     expect(text).toContain('not in footage');
+    // The graded challenge card renders measured numbers next to the shipped bar.
+    const challengeRows = root.querySelectorAll('.cine-challenge-row');
+    expect(challengeRows.length).toBe(2);
+    expect(text).toContain('bar 0.67');
     expect(root.querySelectorAll('button').length).toBeGreaterThan(12);
     // Large touch targets and a real review scrub control exist.
     const slider = root.querySelector('.cine-review-slider') as HTMLInputElement;

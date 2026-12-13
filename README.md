@@ -13,8 +13,10 @@ A separate Three.js cinematography experience filmed over the existing Pharos re
 **`/cine.html`** (the game itself remains at `/`). Perform a continuous 30–60 s
 camera one-take through an unaltered deterministic battle, record actual camera
 transforms at 30 Hz, and review measured — never substituted — coverage.
-Two shipped performed paths, an editable shot-path manifest export, and honest
-absences are documented in [docs/cine/README.md](./docs/cine/README.md).
+Two shipped performed paths, a graded coverage challenge (events / framing /
+smoothness against the best shipped figure), an editable shot-path manifest
+export, and honest absences are documented in
+[docs/cine/README.md](./docs/cine/README.md).
 
 ```bash
 npm run cine:verify   # offline evidence: chronology, coverage, footage, genuine absences

@@ -1,3 +1,11 @@
+/** One graded comparison row (see src/cine/challenge.ts). */
+export interface HudChallengeLine {
+  label: string;
+  verdict: 'better' | 'tied' | 'worse';
+  youText: string;
+  barText: string;
+}
+
 export interface HudState {
   mode: 'film' | 'review';
   sourceTitle: string;
@@ -23,6 +31,8 @@ export interface HudState {
   fps: number;
   p95Ms: number;
   frameTarget: number;
+  /** Graded challenge rows for the take currently on the card; null when none. */
+  challenge: HudChallengeLine[] | null;
   coverage: null | {
     visibleEventCount: number;
     eventCount: number;
@@ -87,6 +97,7 @@ export class CineHud {
   private readonly bar: HTMLSpanElement;
   private readonly barFill: HTMLSpanElement;
   private readonly cov: HTMLSpanElement;
+  private readonly challengeEl: HTMLDivElement;
   private readonly visNow: HTMLSpanElement;
   private readonly perfEl: HTMLSpanElement;
   private readonly statusEl: HTMLDivElement;
@@ -195,7 +206,12 @@ export class CineHud {
     this.cov = span('cine-cov', 'No performance recorded yet.');
     this.visNow = span('cine-visnow', '');
     this.perfEl = span('cine-perf', 'Frame time: measuring…');
-    covBody.append(this.cov, this.visNow, this.perfEl);
+    // Challenge verdict: a real comparison against the shipped paths, produced by
+    // src/cine/challenge.ts. Hidden until a take has been graded.
+    this.challengeEl = document.createElement('div');
+    this.challengeEl.className = 'cine-challenge';
+    this.challengeEl.setAttribute('role', 'status');
+    covBody.append(this.cov, this.visNow, this.challengeEl, this.perfEl);
     covCard.append(covHead, covBody);
 
     const evCard = document.createElement('div');
@@ -484,6 +500,7 @@ export class CineHud {
     this.cov.textContent = state.coverage
       ? `Events captured ${state.coverage.visibleEventCount}/${state.coverage.eventCount} (${(state.coverage.visibleFraction * 100).toFixed(0)}%) · mean framing ${state.coverage.meanFraming.toFixed(2)} · p95 jerk ${state.coverage.p95Jerk.toFixed(2)} · occluded ${(state.coverage.occlusionFraction * 100).toFixed(0)}% of checks · longest miss ${state.coverage.longestDarkGapSeconds.toFixed(1)}s · biggest jump ${state.coverage.biggestJumpMetres.toFixed(0)} m`
       : 'No performance recorded yet. Press REC to perform the one-take.';
+    this.renderChallenge(state.challenge);
     this.visNow.textContent =
       `On frame now: ${state.visibleNow}` + (state.missedNow.length ? ` · MISSED: ${state.missedNow.join(', ')}` : ' · nothing on frame');
 
@@ -526,6 +543,29 @@ export class CineHud {
     if (state.events.length === 0) {
       this.eventListEl.innerHTML = '<div class="cine-event"><span>Waiting for source replay…</span></div>';
     }
+  }
+
+  /**
+   * Renders the graded challenge as a compact three-line comparison. Each line is
+   * a measured number next to the shipped bar; the mark says better/tied/worse.
+   */
+  private renderChallenge(lines: HudChallengeLine[] | null): void {
+    if (!lines || lines.length === 0) {
+      this.challengeEl.classList.remove('open');
+      this.challengeEl.innerHTML = '';
+      return;
+    }
+    this.challengeEl.classList.add('open');
+    this.challengeEl.innerHTML = lines
+      .map((l) => {
+        const mark = l.verdict === 'better' ? '▲' : l.verdict === 'worse' ? '▼' : '=';
+        const label = l.label.split(' (')[0];
+        return `<div class="cine-challenge-row ${l.verdict}"><span class="cine-challenge-mark">${mark}</span>` +
+          `<span class="cine-challenge-label">${label}</span>` +
+          `<span class="cine-challenge-num">${l.youText}</span>` +
+          `<span class="cine-challenge-bar">bar ${l.barText}</span></div>`;
+      })
+      .join('');
   }
 
   public renderPaths(

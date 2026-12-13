@@ -171,8 +171,18 @@ late crane to the 33.0 s aft fracture. Faster, punchier, and it **loses an event
 measurement: A captures the 12.72 s fracture (17 raster frames), B never sees it;
 B catches the 33.0 s aft fracture that A's calm wide close leaves out of frame.
 
-The two paths double as the challenge: *beat 6/6 events in one continuous take
-under 60 s without fabricating coverage* — and the ledger will tell you the truth.
+The two paths **are** the challenge, and the build now grades it. On a finished
+take (and on any path in review) the Coverage card shows three measured rows —
+events captured, mean framing, p95 jerk — each against the **strongest** shipped
+figure on that dimension, with ▲ / = / ▼. Nothing is averaged into a friendly
+score, and nothing is invented: the bar *is* what a performed path in this build
+achieved at the same analysed aspect.
+
+> The honest baseline: path A sets the capture and framing bar (6/6 at 0.669),
+> path B sets the smoothness floor for a wide chase but its p95 jerk (202) is far
+> worse than A's (9.69), so the jerk bar is A's 9.69 — a genuinely hard number
+> that a free-flown take will usually miss. The HUD says so with a ▼ rather than
+> hiding it.
 
 ---
 
@@ -187,13 +197,17 @@ under 60 s without fabricating coverage* — and the ledger will tell you the tr
 | Export an editable shot-path manifest | `docs/cine/evidence/path-{a,b}-shot-path.fixture.json` (2 Hz keyframes + 30 Hz samples + per-event ledger), plus in-app `⤓ Shot path` download of your own take |
 | Local video export only if verified | probe-gated at runtime (`MediaRecorder` + `canvas.captureStream`); in this Linux software-rendered verification environment it reports **NOT SUPPORTED / NOT VERIFIED** rather than pretending |
 | Performance target | foreground frame time is measured live (p95 over a 240-frame window, target ≤ 33.3 ms). See §8 for what this environment can and cannot prove. |
+| Challenge is actually graded | `src/cine/challenge.ts` + `tests/cineChallenge.test.ts`: per-dimension comparison against the best shipped figure, ties not counted as wins, incompatible aspects refused, and a Δ shown against the real baked metrics |
+| Review scrubbing is exact and fast | `tests/cineRewind.test.ts`: 7 seeks in scrub order land bit-identical (state + PRNG + bookmark counter) to an uninterrupted playthrough; a backwards seek re-runs ≤ 120 steps instead of replaying from step 0 |
+| Eclipse optics match the geometry | `tests/cineEclipseOptics.test.ts`: shadow radius and lens ring are read from the 940 m occulting sphere that `createPharosRubyEclipseSky` builds, not typed in |
 
 Automated checks:
 
 ```bash
 npm run cine:verify     # offline evidence pipeline: chronology, coverage, footage, absences
 npx vitest run tests/cineCinematography.test.ts   # 12 focused cinematography tests
-npm test                # full suite (54 tests)
+npx vitest run tests/cineRewind.test.ts tests/cineChallenge.test.ts tests/cineEclipseOptics.test.ts
+npm test                # full suite (70 tests across 13 files)
 npm run build           # tsc --noEmit && vite build (both entries)
 ```
 
@@ -205,6 +219,16 @@ npm run build           # tsc --noEmit && vite build (both entries)
   experience imports `SimulationEngine`, `ReplayController`, the Pharos theater
   builders, the fleet visual engine and the shared light rig; nothing in
   `src/sim`, `src/replay`, `src/theaters`, `src/combat`, `src/visual` was edited.
+  The one addition in `src/theaters/pharos/rubyEclipseSky.ts` is a
+  **read-only exported number** (`eclipseOccultRadius`), so the rest of the UI can
+  size effects from the mesh instead of duplicating a constant. No geometry,
+  material, shader or timing in that file changed.
+- **Rewind does not touch the core.** `src/cine/rewind.ts` is additive: it clones
+  the simulation state plus the two engine fields that live outside it (PRNG word
+  and bookmark high-water mark) and replays at most one checkpoint spacing.
+  `SimulationEngine` and `ReplayController` are used exactly as shipped — that
+  was the deciding constraint, because the core has no public seek and adding one
+  would have meant editing the game.
 - No new historical events, vessels, objectives or canonical outcomes.
 - No fictional camera vessel is added to the scene — the camera is operator-free
   and no ship, drone or rig geometry is rendered.
@@ -231,6 +255,19 @@ npm run build           # tsc --noEmit && vite build (both entries)
 - Frame-time figures must be re-measured on target hardware; this environment
   could not run the renderer at all. The ≤ 33.3 ms target is instrumented in-app
   (live p95, colour-coded) so it can be verified where a GPU exists.
+- **Rewind memory is real and bounded, not free.** 20 checkpoints × 0.21 MB ≈
+  4.2 MB plus a 2.8 ms clone every 120 steps (twice a second of source clock).
+  The 2.8 ms is inside one frame budget but it is not zero; it was accepted
+  because the alternative is a 1.4 s stall on a backwards scrub. If the fleet
+  grows, the spacing should grow with it — `CHECKPOINT_SPACING_STEPS` is the one
+  knob and `MAX_CHECKPOINTS` caps the memory.
+- **Lens and shadow changes are code-verified, not visually verified.** The radii
+  now match the geometry (`tests/cineEclipseOptics.test.ts`), but whether the
+  glint *reads* better on screen is **NOT TESTED** here — no GPU browser.
+- The cost figures in `docs/cine/evidence/performance.json` are from Node on this
+  build machine. The "before" numbers were measured on the same machine with the
+  same harness immediately before the change; they are comparative, not
+  absolute, and will differ on target hardware.
 - Occlusion is a geometric model (capsules + authored-mesh raycasts + vessel
   voxels), not a pixel-truth test of the final shaded image.
 - Coverage uses 200 m coverage radii around capital-fracture event positions and

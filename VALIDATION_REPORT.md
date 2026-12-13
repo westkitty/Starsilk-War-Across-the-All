@@ -82,10 +82,15 @@ modified for this work.
 | Occlusion model really removes an on-frame event | `PASS` | unit test: fracture on frame behind the Forward Node spine → 0 visible, all checks occluded; control without proxies → visible |
 | Editable shot-path manifest export | `PASS` | `docs/cine/evidence/path-{a,b}-shot-path.json` (2 Hz keyframes + 30 Hz samples + source bounds + metrics) and in-app `⤓ Shot path` |
 | Bounded recording | `PASS` | ≤ 60 s / ≤ 1800 samples enforced and unit-tested |
-| Full regression suite | `PASS` | `npm test` → 55/55 (10 files) |
+| Challenge actually graded | `PASS` | `src/cine/challenge.ts`; best-shipped-figure bar per dimension, ties ≠ wins, cross-aspect grading refused (5 tests) |
+| Review seek exact + bounded | `PASS` | 7 seeks in scrub order bit-identical to an uninterrupted playthrough; backwards seek re-runs ≤120 steps instead of 1,400+; end-of-replay state never cached; repeat seeks are no-ops (7 tests) |
+| Eclipse optics match geometry | `PASS` | shadow radius = lens ring source = the 940 m sphere the sky builds (3 tests) |
+| Evaluation hot path | `PASS` | 93.5 → 37–42 µs/sample on the 1,021-sample take, identical coverage output (`docs/cine/evidence/performance.json`) |
+| Full regression suite | `PASS` | `npm test` → 70/70 (13 files) |
 | HUD + renderer-independent scene graph boot | `PASS` | `tests/cineBootSmoke.test.ts` (jsdom): full HUD, coverage ledger, discrete panel, 161-mesh Forward Node, non-empty instanced fleet |
 | Production build (two entries) | `PASS` | `npm run build` → `dist/index.html` + `dist/cine.html` |
-| Asset / privacy validation | `PASS` | `npm run validate:assets` → 97 files clean |
+| Asset / privacy validation | `PASS` | `npm run validate:assets` → 105 files clean |
 | Foreground frame time p95 ≤ 33.3 ms | `NOT TESTED` | no runnable Chromium in this environment (missing NSS/NSPR libs, no mirror access). In-app live p95 instrumentation is implemented for verification on real hardware |
-| In-browser interaction / review scrub / touch | `NOT TESTED` | HUD construction and control wiring are covered in jsdom; real pointer/touch and WebGL frames need a browser |
+| In-browser interaction / review scrub / touch | `NOT TESTED` | HUD construction and control wiring are covered in jsdom; the rewind itself is bit-exact in Node tests, but real pointer/touch and WebGL frames need a browser |
+| Eclipse glint / shadow read better on screen | `NOT TESTED` | radii now provably match the mesh; whether that reads better needs a GPU browser |
 | Local video export (`MediaRecorder`) | `NOT TESTED` | runtime probe implemented; cannot be exercised without a browser here |

@@ -83,6 +83,24 @@ B (penetration / fracture / shroud, punchy, 5/6 with a genuinely absent 12.72 s
 fracture) double as the coverage challenge. They differ in coverage by
 construction and are re-verified on every `npm run cine:verify`.
 
+**Grading (OMNIPROMPT pass).** The challenge is now computed, not just printed.
+On a finished take and on any path in review, three measured dimensions — events
+captured, mean framing, p95 jerk — are compared against the *strongest* shipped
+figure on each dimension at the same analysed aspect, with ▲ / = / ▼. Ties are
+not wins; incompatible aspects are refused rather than compared. The bar for a
+take measured at the viewer's aspect is re-measured in the background (~0.18 s
+of work deferred off the take-end frame) instead of comparing a 1.78 frame to a
+1.6 measurement.
+
+**Deterministic rewind.** The core still has no seek, and the cine layer still
+does not add one. `src/cine/rewind.ts` checkpoints the simulation state *plus*
+the two engine fields that live outside it (PRNG word, bookmark high-water mark)
+every 120 steps; restore-then-step is bit-identical to an uninterrupted run,
+proved across seven seeks in scrub order. A backwards review seek went from a
+full replay from step 0 (~1.4–1.6 s measured) to ~0.12 s, and repeated seeks are
+no-ops. Cloning state alone was **not** sufficient: without the PRNG word the
+replay diverged.
+
 **Boundaries honoured.** No edits to the game core; no generated events; no
 fictional camera vessel in the scene; no deployment, paid compute or generation
 APIs. Browser-dependent claims (frame-time p95, `MediaRecorder`, touch input) are

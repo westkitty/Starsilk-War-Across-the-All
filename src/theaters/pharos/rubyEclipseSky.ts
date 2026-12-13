@@ -12,6 +12,13 @@ import { type StellarLightRig } from '../../visual/lightRig';
 
 export interface PharosSkyHandle {
   group: THREE.Group;
+  /**
+   * Radius of the solid occulting world (metres). Read-only downstream fact, kept
+   * here so screen-space lensing is sized from the mesh instead of a typed-in
+   * constant: the corona ring peaks at ~0.345 of a 5,400 m billboard, which sits
+   * inside this limb, so ~0.94 of the disk radius is the visible glint radius.
+   */
+  eclipseOccultRadius: number;
   setOverlayVisible(visible: boolean): void;
   update(time: number, state: SimulationState, cameraPos?: THREE.Vector3): void;
   dispose(): void;
@@ -396,6 +403,7 @@ export function createPharosRubyEclipseSky(lightRig: StellarLightRig): PharosSky
 
   return {
     group,
+    eclipseOccultRadius: 940,
     setOverlayVisible(visible: boolean) {
       overlayGroup.visible = visible;
     },

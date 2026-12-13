@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import {
-  composeCameraMatrix,
+  applyCameraPose,
   framingScore,
+  frustumOf,
   isPointVisible,
   type CameraShotSample,
   type CoverageSummary,
@@ -207,18 +208,35 @@ export class CoverageTracker {
 
   private lastAspect = 0;
 
+  /** Aspect ratio of the most recent observation (lets a live pass be re-used). */
+  public get observedAspect(): number {
+    return this.lastAspect;
+  }
+
+  /**
+   * One camera, one frustum, one voxel grid per sample. The previous version
+   * allocated a PerspectiveCamera (and a Frustum) for every subject on every
+   * sample: ~37 us of the ~94 us per-sample budget went to object construction.
+   * The maths is untouched — same projection matrix, same gates, same output.
+   */
+  private readonly evalCamera = new THREE.PerspectiveCamera(52, 1, 2.5, 26000);
+  private readonly cameraPos = new THREE.Vector3();
+  private readonly probe = new THREE.Vector3();
+  private readonly ndcScratch = new THREE.Vector3();
+
   public observe(sample: CameraShotSample, frame: ReplayFrame | null, aspect: number): EvaluatedSample {
     this.lastAspect = aspect;
-    const cam = composeCameraMatrix(sample.position, sample.rotation, sample.fov, aspect);
-    const cameraPos = new THREE.Vector3(sample.position[0], sample.position[1], sample.position[2]);
+    const cam = applyCameraPose(this.evalCamera, sample.position, sample.rotation, sample.fov, aspect);
+    const frustum = frustumOf(cam);
+    const cameraPos = this.cameraPos.set(sample.position[0], sample.position[1], sample.position[2]);
     const grid = new OccluderVoxelGrid(frame);
     const visibleBreakdown: Array<{ id: number; label: string; framing: FramingScore }> = [];
     let occlusionChecks = 0;
     let occlusionHits = 0;
 
     for (const ev of this.events) {
-      const point = new THREE.Vector3(ev.position.x, ev.position.y, ev.position.z);
-      if (!isPointVisible(cam, point)) continue;
+      const point = this.probe.set(ev.position.x, ev.position.y, ev.position.z);
+      if (!isPointVisible(cam, point, frustum, this.ndcScratch)) continue;
       const framing = framingScore(cam, point, ev.coverageRadius);
       // Only count an event once it actually exists, and only when it reads on frame.
       if (sample.step < ev.step - 3) continue;

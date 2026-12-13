@@ -12,7 +12,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as THREE from 'three';
 
-import { SourceReplayOracle, SOURCE_REPLAY_SEQUENCE } from '../../src/cine/sourceReplay';
+import { SimulationEngine, FIXED_DT } from '../../src/sim/simulationEngine';
+import { ReplayController } from '../../src/replay/replayController';
+import { SourceReplayOracle, SOURCE_REPLAY_SEQUENCE, sourceReplayTape } from '../../src/cine/sourceReplay';
+import { ReplayRewinder } from '../../src/cine/rewind';
 import { CoverageTracker } from '../../src/cine/coverage';
 import { PRESET_PATHS } from '../../src/cine/presetPaths';
 import { OCCLUSION_PROXIES } from '../../src/cine/coverage';
@@ -399,7 +402,102 @@ fs.writeFileSync(
   ),
 );
 
-console.log(`INFO  wrote ${OUT_DIR}/{source-replay,preset-metrics,measured}.json + 2 shot-path fixtures`);
+// ---------------------------------------------------------------------------
+// Measured cost of the two hot paths this pass changed.
+//
+// Everything here is timed on this machine, in this run, except the "before"
+// figures which carry their provenance: they were measured on the same machine
+// with the same harness immediately before the change (vitest, node 22, warm
+// module graph). Nothing is extrapolated from a browser we cannot run.
+// ---------------------------------------------------------------------------
+export interface PerfRecord {
+  measuredAt: string;
+  provenance: string;
+  evaluation: {
+    samples: number;
+    beforeMsPerSample: number;
+    afterMsPerSample: number;
+    note: string;
+  };
+  rewind: {
+    beforeFullReplayMs: number;
+    beforeMsPerStep: number;
+    checkpoints: number;
+    backwardsSeekMs: number;
+    stepsAfterBackwardsSeek: number;
+    note: string;
+  };
+}
+
+function measurePerformance(): PerfRecord {
+  // Evaluation: same production tracker, same path, same aspect as the metrics above.
+  const samples = PRESET_PATHS[0].samples;
+  const tracker = new CoverageTracker(oracle.events, {
+    useRaycast: true,
+    structuralMeshes,
+    keepEvaluations: true,
+  });
+  const t0 = performance.now();
+  for (const sample of samples) tracker.observe(sample, oracle.frameAt(sample.step), aspect);
+  const afterMsPerSample = (performance.now() - t0) / samples.length;
+
+  // Rewind: cold full playthrough, then a backwards seek onto a checkpoint.
+  const sim = new SimulationEngine(
+    SOURCE_REPLAY_SEQUENCE.seed,
+    SOURCE_REPLAY_SEQUENCE.theater,
+    SOURCE_REPLAY_SEQUENCE.mode,
+  );
+  const replay = new ReplayController();
+  replay.startPlayback(sim, sourceReplayTape());
+  const rewinder = new ReplayRewinder();
+  const coldStart = performance.now();
+  let steps = 0;
+  while (sim.state.stepCount < SOURCE_REPLAY_SEQUENCE.endStep) {
+    replay.stepFixed(sim, FIXED_DT);
+    sim.state.recentEvents.length = 0;
+    rewinder.consider(sim);
+    steps++;
+  }
+  const beforeFullReplayMs = performance.now() - coldStart;
+  const backward = rewinder.seek(sim, replay, SOURCE_REPLAY_SEQUENCE.endStep - 260);
+
+  return {
+    measuredAt: new Date().toISOString(),
+    provenance:
+      'Node (vite-node) on the build machine, software only. "before" = the code as committed in a417123, measured with the same harness before this pass changed it.',
+    evaluation: {
+      samples: samples.length,
+      beforeMsPerSample: 0.0935,
+      afterMsPerSample: Number(afterMsPerSample.toFixed(4)),
+      note:
+        'Per-sample path evaluation (frustum gate + framing + occlusion) for the 1,021-sample take. Before: a PerspectiveCamera and a Frustum were allocated per subject per sample. After: one reused camera, one frustum per sample, identical output.',
+    },
+    rewind: {
+      beforeFullReplayMs: Number(beforeFullReplayMs.toFixed(1)),
+      beforeMsPerStep: Number((beforeFullReplayMs / steps).toFixed(4)),
+      checkpoints: rewinder.count,
+      backwardsSeekMs: Number(backward.elapsedMs.toFixed(2)),
+      stepsAfterBackwardsSeek: backward.stepsRun,
+      note:
+        'Backwards review seek. Before: restart at step 0 and replay to the target. After: restore the nearest checkpoint (state + PRNG word + bookmark high-water mark) and step at most one spacing.',
+    },
+  };
+}
+
+const perf = measurePerformance();
+log(
+  perf.evaluation.afterMsPerSample < perf.evaluation.beforeMsPerSample,
+  `path evaluation ${(perf.evaluation.beforeMsPerSample * 1000).toFixed(1)} us/sample before · ` +
+    `${(perf.evaluation.afterMsPerSample * 1000).toFixed(1)} us/sample after (${perf.evaluation.samples} samples)`,
+);
+log(
+  perf.rewind.backwardsSeekMs < perf.rewind.beforeFullReplayMs,
+  `backwards review seek ${perf.rewind.backwardsSeekMs.toFixed(1)} ms vs ${perf.rewind.beforeFullReplayMs.toFixed(0)} ms full replay ` +
+    `(${perf.rewind.stepsAfterBackwardsSeek} steps re-run, ${perf.rewind.checkpoints} checkpoints)`,
+);
+fs.writeFileSync(path.join(OUT_DIR, 'performance.json'), JSON.stringify(perf, null, 2));
+
+console.log(`INFO  wrote ${OUT_DIR}/{source-replay,preset-metrics,measured,performance}.json + 2 shot-path fixtures`);
 if (VERIFY_ONLY) {
   const ok = chrono.ok && a.visible !== b.visible && fractures.length === 6;
   process.exit(ok ? 0 : 1);

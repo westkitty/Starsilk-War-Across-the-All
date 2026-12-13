@@ -275,6 +275,39 @@ body { user-select: none; }
   font-variant-numeric: tabular-nums;
 }
 
+/* Graded challenge: measured value vs the shipped bar, one row per dimension. */
+.cine-challenge {
+  display: none;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 7px;
+  border-radius: 5px;
+  background: rgba(120, 214, 255, 0.06);
+  border-left: 2px solid var(--cine-edge);
+  font-variant-numeric: tabular-nums;
+}
+
+.cine-challenge.open { display: flex; }
+
+.cine-challenge-row {
+  display: grid;
+  grid-template-columns: 12px 1fr auto auto;
+  gap: 6px;
+  align-items: baseline;
+  color: var(--cine-dim);
+}
+
+.cine-challenge-mark { font-size: 10px; text-align: center; }
+.cine-challenge-row.better .cine-challenge-mark { color: var(--cine-ok); }
+.cine-challenge-row.better .cine-challenge-num { color: var(--cine-ok); }
+.cine-challenge-row.worse .cine-challenge-mark { color: var(--cine-red); }
+.cine-challenge-row.worse .cine-challenge-num { color: var(--cine-red); }
+.cine-challenge-row.tied .cine-challenge-mark { color: var(--cine-amber); }
+
+.cine-challenge-label { color: var(--cine-ink); opacity: 0.9; }
+.cine-challenge-num { font-weight: 600; }
+.cine-challenge-bar { opacity: 0.75; font-size: 11px; }
+
 .cine-perf.ok { color: var(--cine-ok); }
 .cine-perf.warn { color: var(--cine-amber); }
 
