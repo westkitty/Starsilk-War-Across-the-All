@@ -64,3 +64,28 @@ The fixed-view captures retained the terrain and city silhouette, Ruby Eclipse a
 ### Release gate
 
 Node 22.23.5, npm 12.2.2, pinned dependencies from `npm ci`, Playwright 1.65.1 with standalone Chromium 158 and ANGLE SwiftShader. Asset validation, all 42 unit tests, TypeScript/Vite build, and all five documented browser suites passed. Explicit browser fixtures also passed for WebGL recovery and teardown, instanced lighting and invalid HDR, and continuous rendered terrain with a single consumed atmospheric crossing. The clean install produced byte-identical HTML, CSS, and JavaScript to the browser-tested build. The mobile checks used 390×844.
+
+## STRINGENCY Cinematography Challenge (separate experience, `cine.html`)
+
+Scope: a new, additive cinematography layer on the existing Pharos replay. The
+original theater, assets, replay, history and canon are read-only — no file under
+`src/sim/`, `src/replay/`, `src/theaters/`, `src/combat/` or `src/visual/` was
+modified for this work.
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| Source replay chronology unchanged | `PASS` | `npm run cine:verify` → 6 capital fractures at 3.12 / 12.68 / 12.72 / 14.77 / 20.12 / 33.00 s; `SourceReplayOracle` pre-roll equals a fresh `ReplayController` playthrough step for step |
+| No generated vessels / incidents / outcomes | `PASS` | filmed tape has an empty command list; ledger holds exactly the 6 shipped fractures |
+| Camera recording reproduces the performed shot | `PASS` | 30 Hz transform samples; review pose is driven only by stored samples; parity test at keyframes (rotation error < 0.01°) |
+| Different performances → different coverage | `PASS` | path A 6/6 vs path B 5/6 (analytic); A 6/6 vs B 5/6 (10 fps footage raster) |
+| Occlusion / missed events genuinely absent | `PASS` | footprint raster stage: path B's 12.72 s fracture never survives occlusion for ≥10 frames — reported, not substituted |
+| Occlusion model really removes an on-frame event | `PASS` | unit test: fracture on frame behind the Forward Node spine → 0 visible, all checks occluded; control without proxies → visible |
+| Editable shot-path manifest export | `PASS` | `docs/cine/evidence/path-{a,b}-shot-path.json` (2 Hz keyframes + 30 Hz samples + source bounds + metrics) and in-app `⤓ Shot path` |
+| Bounded recording | `PASS` | ≤ 60 s / ≤ 1800 samples enforced and unit-tested |
+| Full regression suite | `PASS` | `npm test` → 55/55 (10 files) |
+| HUD + renderer-independent scene graph boot | `PASS` | `tests/cineBootSmoke.test.ts` (jsdom): full HUD, coverage ledger, discrete panel, 161-mesh Forward Node, non-empty instanced fleet |
+| Production build (two entries) | `PASS` | `npm run build` → `dist/index.html` + `dist/cine.html` |
+| Asset / privacy validation | `PASS` | `npm run validate:assets` → 97 files clean |
+| Foreground frame time p95 ≤ 33.3 ms | `NOT TESTED` | no runnable Chromium in this environment (missing NSS/NSPR libs, no mirror access). In-app live p95 instrumentation is implemented for verification on real hardware |
+| In-browser interaction / review scrub / touch | `NOT TESTED` | HUD construction and control wiring are covered in jsdom; real pointer/touch and WebGL frames need a browser |
+| Local video export (`MediaRecorder`) | `NOT TESTED` | runtime probe implemented; cannot be exercised without a browser here |

@@ -1,0 +1,143 @@
+{
+  "note": "Baked metrics for the shipped camera performances (consumed by the runtime). Heuristics over scene data, not artistic quality.",
+  "aspect": 1.6,
+  "generatedBy": "scripts/cine/filmSourceReplay.ts",
+  "paths": [
+    {
+      "name": "Performed path A · approach / aperture / aft",
+      "summary": {
+        "heuristic": true,
+        "aspect": 1.6,
+        "method": "raycast+analytic",
+        "visibleEventCount": 6,
+        "eventCount": 6,
+        "visibleFraction": 1,
+        "meanFraming": 0.669,
+        "p95Jerk": 9.686,
+        "p95AngularRateDegPerSec": 18.14,
+        "occlusionSamples": 924,
+        "occlusionFraction": 0.001,
+        "longestDarkGapSeconds": 8.7,
+        "biggestJumpMetres": 30.7
+      },
+      "perEvent": [
+        {
+          "id": 623,
+          "label": "Capital Fracture (3.1s)",
+          "step": 187,
+          "captured": true,
+          "bestFraming": 0.99,
+          "firstVisibleAt": 3.0667
+        },
+        {
+          "id": 1796,
+          "label": "Capital Fracture (12.7s)",
+          "step": 761,
+          "captured": true,
+          "bestFraming": 0.952,
+          "firstVisibleAt": 29.4
+        },
+        {
+          "id": 1806,
+          "label": "Capital Fracture (12.7s)",
+          "step": 763,
+          "captured": true,
+          "bestFraming": 0.504,
+          "firstVisibleAt": 12.6667
+        },
+        {
+          "id": 2024,
+          "label": "Capital Fracture (14.8s)",
+          "step": 886,
+          "captured": true,
+          "bestFraming": 0.387,
+          "firstVisibleAt": 14.7333
+        },
+        {
+          "id": 2185,
+          "label": "Capital Fracture (20.1s)",
+          "step": 1207,
+          "captured": true,
+          "bestFraming": 0.472,
+          "firstVisibleAt": 33.7
+        },
+        {
+          "id": 2374,
+          "label": "Capital Fracture (33.0s)",
+          "step": 1980,
+          "captured": true,
+          "bestFraming": 0.584,
+          "firstVisibleAt": 32.9667
+        }
+      ]
+    },
+    {
+      "name": "Performed path B · penetration / fracture / shroud",
+      "summary": {
+        "heuristic": true,
+        "aspect": 1.6,
+        "method": "raycast+analytic",
+        "visibleEventCount": 5,
+        "eventCount": 6,
+        "visibleFraction": 0.833,
+        "meanFraming": 0.607,
+        "p95Jerk": 202.142,
+        "p95AngularRateDegPerSec": 70.4,
+        "occlusionSamples": 962,
+        "occlusionFraction": 0.277,
+        "longestDarkGapSeconds": 4.57,
+        "biggestJumpMetres": 47.9
+      },
+      "perEvent": [
+        {
+          "id": 623,
+          "label": "Capital Fracture (3.1s)",
+          "step": 187,
+          "captured": true,
+          "bestFraming": 0.988,
+          "firstVisibleAt": 13.9667
+        },
+        {
+          "id": 1796,
+          "label": "Capital Fracture (12.7s)",
+          "step": 761,
+          "captured": true,
+          "bestFraming": 0.41,
+          "firstVisibleAt": 15.2
+        },
+        {
+          "id": 1806,
+          "label": "Capital Fracture (12.7s)",
+          "step": 763,
+          "captured": false,
+          "bestFraming": 0,
+          "firstVisibleAt": null
+        },
+        {
+          "id": 2024,
+          "label": "Capital Fracture (14.8s)",
+          "step": 886,
+          "captured": true,
+          "bestFraming": 0.703,
+          "firstVisibleAt": 14.7333
+        },
+        {
+          "id": 2185,
+          "label": "Capital Fracture (20.1s)",
+          "step": 1207,
+          "captured": true,
+          "bestFraming": 0.878,
+          "firstVisibleAt": 25.6667
+        },
+        {
+          "id": 2374,
+          "label": "Capital Fracture (33.0s)",
+          "step": 1980,
+          "captured": true,
+          "bestFraming": 0.794,
+          "firstVisibleAt": 32.9667
+        }
+      ]
+    }
+  ]
+}

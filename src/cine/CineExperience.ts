@@ -1,0 +1,1544 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import type { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+
+import { SimulationEngine, FIXED_DT } from '../sim/simulationEngine';
+import { ReplayController } from '../replay/replayController';
+import {
+  PHAROS_ECLIPSE_DIR,
+  PHAROS_ECLIPSE_POS,
+  PHAROS_NODE_CENTER,
+  PHAROS_OBSERVATORY_SITE,
+} from '../sim/pharosSystem';
+import { StellarLightRig } from '../visual/lightRig';
+import { EnvironmentField, setActiveEnvironmentField } from '../visual/environmentField';
+import { BoundedBloomPass, createSafeOutputPass } from '../visual/postProcessing';
+import { createLensingPass, projectLens, type ScreenLens } from '../visual/lensingPass';
+import { RenderGovernor, type QualityPresetId } from '../visual/renderBudget';
+import { createPharosRubyEclipseSky } from '../theaters/pharos/rubyEclipseSky';
+import { createPharosForwardNode } from '../theaters/pharos/forwardNode';
+import { createFleetVisualEngine } from '../combat/spacecraftFactory';
+import { DrakkenAssetLoader } from '../assets/assetLoader';
+import { loadDraxisCatalog, type DraxisCatalog } from '../assets/draxisCatalog';
+import { DraxisEffectController } from '../assets/draxisEffects';
+
+import { SOURCE_REPLAY_SEQUENCE, SourceReplayOracle, sourceReplayTape, type FootageEvent, type ReplayFrame } from './sourceReplay';
+import { CoverageTracker } from './coverage';
+import type { CoverageSummary } from './projection';
+import {
+  composeCameraMatrix,
+  manifestKeyframeStride,
+  type CameraPathManifest,
+  type CameraShotSample,
+} from './projection';
+import { FOV_MAX, FOV_MIN, MAX_RECORD_SECONDS, MIN_RECORD_SECONDS, ShotRecorder, poseAt, RECORD_HZ } from './recorder';
+import { PRESET_PATHS } from './presetPaths';
+import { BAKED_PRESET_METRICS } from './bakedPresetMetrics';
+import { CineHud, type HudState } from './hud';
+import './cine.css';
+
+export type CineStatus = 'idle' | 'recording' | 'stopped' | 'review';
+
+interface DiscreteStation {
+  label: string;
+  hint: string;
+  position: THREE.Vector3;
+  target: THREE.Vector3;
+  fov: number;
+}
+
+export class CineExperience {
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene: THREE.Scene;
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly composer: EffectComposer;
+  private readonly lensingPass: ShaderPass & { setLenses(lenses: ScreenLens[], aspect: number): void };
+  private readonly bloomPass: BoundedBloomPass;
+  private readonly governor = new RenderGovernor('balanced', false);
+
+  private readonly lightRig = new StellarLightRig();
+  private readonly envField = new EnvironmentField(20261209, 0.28, 0.002);
+  private readonly sim: SimulationEngine;
+  private readonly replay = new ReplayController();
+  private readonly fleetVisual = createFleetVisualEngine(this.lightRig);
+  private readonly sky = createPharosRubyEclipseSky(this.lightRig);
+  private readonly node = createPharosForwardNode(this.lightRig);
+  private readonly hud: CineHud;
+  private readonly oracle = new SourceReplayOracle();
+  private readonly tracker: CoverageTracker;
+  private readonly recorder = new ShotRecorder();
+  private readonly assetLoader: DrakkenAssetLoader;
+  private readonly carrier = new THREE.Group();
+  private readonly effects = new DraxisEffectController();
+
+  // authored meshes used for structural occlusion evidence
+  private readonly structuralMeshes: THREE.Object3D[] = [];
+  /** The camera the original live performance was recorded with (review parity). */
+  private referenceCamera: THREE.PerspectiveCamera | null = null;
+  private referenceAspect = 16 / 9;
+  // interior clearance shells, used only to keep a free camera out of solid hulls
+  private readonly clearanceShells: Array<{ center: THREE.Vector3; radius: number }> = [];
+
+  // camera state
+  private yaw = 0.16;
+  private pitch = 0.06;
+  private fov = 52;
+  private focus = 1600;
+  private readonly position = new THREE.Vector3(-1500, 1980, 2450);
+  private readonly moveIntent = new Set<'forward' | 'back' | 'left' | 'right' | 'up' | 'down'>();
+  private readonly velocity = new THREE.Vector3();
+  private stableCamera = false;
+  private reducedMotion = false;
+  private sensitivity = 1;
+  private readonly smoothLook = { x: 0, y: 0 };
+
+  private quality: QualityPresetId = 'balanced';
+  private status: CineStatus = 'idle';
+  private paused = false;
+  private disposed = false;
+  private rafId: number | null = null;
+  private lastMs: number | null = null;
+  private clock = 0;
+  private recClock = 0;
+  private guideOn = false;
+  private discreteMode = false;
+  private discreteIndex = 0;
+  private structuralReady = false;
+  private visitedEvents = new Set<number>();
+  private readonly bestScores = new Map<number, number>();
+  private readonly frameTimes: number[] = [];
+  private lastState: import('../sim/types').SimulationState | null = null;
+  private lastHudMs = 0;
+  private lastLiveEval: { visible: number; missed: string[] } = { visible: 0, missed: [] };
+  private liveVisibleIds = new Set<number>();
+  private catalog: DraxisCatalog | null = null;
+  private vortenbrayInstance: import('../assets/assetLoader').LoadedDrakkenInstance | null = null;
+  private vortenbrayStatus = 'loading';
+  private readonly evidence: {
+    sourceVerification: { ok: boolean; detail: string } | null;
+    recorded: CameraPathManifest | null;
+    presets: CameraPathManifest[];
+  } = { sourceVerification: null, recorded: null, presets: [] };
+  private readonly analysisCameras = new Map<string, THREE.PerspectiveCamera>();
+  private readonly presetSummaries: CoverageSummary[] = [];
+  private readonly ownPaths: CameraPathManifest[] = [];
+  private reviewIndex = -1;
+  private reviewT = 0;
+  private readonly reviewStartStep = 0;
+  private reviewPlaying = false;
+  private reviewHoldUntil = 0;
+  private videoRecorder: MediaRecorder | null = null;
+  private videoChunks: Blob[] = [];
+  private readonly cleanup: Array<() => void> = [];
+  private readonly container: HTMLElement;
+
+  public constructor(parent: HTMLElement) {
+    this.container = parent;
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: true });
+    this.renderer.info.autoReset = false;
+    this.renderer.setSize(parent.clientWidth || window.innerWidth, parent.clientHeight || window.innerHeight);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 0.98;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    parent.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    this.scene.fog = new THREE.FogExp2(0x130a1e, 0.000038);
+    const aspect = (parent.clientWidth || window.innerWidth) / Math.max(1, parent.clientHeight || window.innerHeight);
+    this.camera = new THREE.PerspectiveCamera(this.fov, aspect, 2.5, 26000);
+
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.lensingPass = createLensingPass();
+    this.composer.addPass(this.lensingPass);
+    this.bloomPass = new BoundedBloomPass();
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(createSafeOutputPass());
+
+    setActiveEnvironmentField(this.envField);
+    this.assetLoader = new DrakkenAssetLoader(this.lightRig);
+    this.sim = new SimulationEngine(SOURCE_REPLAY_SEQUENCE.seed, SOURCE_REPLAY_SEQUENCE.theater, SOURCE_REPLAY_SEQUENCE.mode);
+
+    this.buildTheater();
+    this.collectStructuralMeshes();
+
+    this.tracker = new CoverageTracker(this.oracle.events, {
+      useRaycast: true,
+      structuralMeshes: this.structuralMeshes,
+      keepEvaluations: true,
+    });
+    this.applyBakedPresetMetrics();
+
+    this.scene.add(this.fleetVisual.group, this.carrier, this.effects.creatureLocalGroup, this.effects.worldSpaceGroup);
+    this.effects.setField(this.envField);
+    this.effects.setParams(0.65, 0.9, 'inherit');
+
+    this.hud = new CineHud(parent, {
+      onRecordToggle: () => this.toggleRecording(),
+      onReplay: () => this.toggleReview(),
+      onRestart: () => this.restartPerformance(),
+      onPause: () => this.togglePause(),
+      onReviewExit: () => this.exitReview(),
+      onReviewSeek: (t) => this.seekReview(t),
+      onToggleComposition: () => this.toggleGuides(),
+      onFocus: () => this.focusNearest(),
+      onNextShot: () => this.cycleShot(1),
+      onPrevShot: () => this.cycleShot(-1),
+      onDiscreteMode: () => this.toggleDiscrete(),
+      onPlaceHere: (i) => this.placeAtStation(i),
+      onSensitivity: (v) => {
+        this.sensitivity = v;
+        this.hud.updateA11y({ sensitivity: v });
+      },
+      onToggleReducedMotion: () => this.toggleReducedMotion(),
+      onToggleStableCamera: () => this.toggleStable(),
+      onExportManifest: () => this.exportManifest(),
+      onAttemptVideoExport: () => this.attemptVideoExport(),
+      onExportEvidence: () => this.exportEvidence(),
+      onSyntheticPerf: () => this.runSyntheticPerf(),
+      onAccessibility: () => this.hud.toggleA11y(),
+      onMoveStart: (d) => this.moveIntent.add(d),
+      onMoveEnd: (d) => this.moveIntent.delete(d),
+      onLook: (dx, dy) => {
+        this.yaw += dx * 0.004 * this.sensitivity;
+        this.pitch = THREE.MathUtils.clamp(this.pitch + dy * 0.004 * this.sensitivity, -1.2, 1.2);
+      },
+      onZoom: (d) => this.applyZoom(d * 220),
+    });
+
+    this.hud.setTouchMode(matchMedia('(pointer: coarse)').matches);
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      this.reducedMotion = true;
+      this.hud.setReduced(true);
+    }
+    this.bindInputs();
+    this.installDebugBridge();
+    this.startReplayFromStep(0);
+    this.evidence.sourceVerification = this.oracle.verifyChronology();
+    this.hud.setStatus(this.evidence.sourceVerification.detail);
+    this.hud.renderPaths([], () => {}, () => {});
+    this.refreshPathList();
+    this.setQuality(this.chooseInitialQuality());
+    void this.loadVortenbray();
+    this.scheduleFrame();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Theater + scene
+  // ---------------------------------------------------------------------------
+  private buildTheater(): void {
+    this.lightRig.setStars([
+      { position: new THREE.Vector3(-4900, 3950, -9100), color: new THREE.Color(0xff3848), radius: 1450, intensity: 1.85 },
+      { position: new THREE.Vector3(5600, 2200, 4800), color: new THREE.Color(0x6c68d8), radius: 520, intensity: 0.62 },
+      { position: new THREE.Vector3(0, 1200, -360), color: new THREE.Color(0xff8a3b), radius: 260, intensity: 0.55 },
+    ]);
+    this.lightRig.setOccluders([
+      { center: new THREE.Vector3(PHAROS_ECLIPSE_POS.x, PHAROS_ECLIPSE_POS.y, PHAROS_ECLIPSE_POS.z), radius: 680 },
+    ]);
+    this.scene.add(this.sky.group, this.node.group);
+    const envRT = this.lightRig.buildEnvironment(this.renderer, new THREE.Vector3(), null);
+    if (envRT) this.scene.environment = envRT.texture;
+    void PHAROS_ECLIPSE_DIR;
+    void PHAROS_OBSERVATORY_SITE;
+  }
+
+  private collectStructuralMeshes(): void {
+    this.sky.group.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh && m.name !== '' && /SKY|DOME|NEBULA|DUST/i.test(m.name)) {
+        // sky dome / volumetric shells never occlude in this measurement
+      }
+    });
+    this.node.group.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) this.structuralMeshes.push(m);
+    });
+    const node = new THREE.Vector3(PHAROS_NODE_CENTER.x, PHAROS_NODE_CENTER.y, PHAROS_NODE_CENTER.z);
+    this.clearanceShells.push(
+      { center: node.clone(), radius: 300 },
+      { center: node.clone().add(new THREE.Vector3(0, 0, 460)), radius: 680 },
+      { center: node.clone().add(new THREE.Vector3(0, 0, 80)), radius: 900 },
+      { center: node.clone().add(new THREE.Vector3(0, 0, -340)), radius: 1060 },
+      { center: node.clone().add(new THREE.Vector3(0, 0, 1280)), radius: 520 },
+      { center: node.clone().add(new THREE.Vector3(0, 0, -1320)), radius: 560 },
+    );
+    this.structuralReady = true;
+  }
+
+  private async loadVortenbray(): Promise<void> {
+    try {
+      this.catalog = await loadDraxisCatalog('./assets/draxis/registry.json');
+      if (this.disposed) return;
+      const entry = this.catalog.get('012_vortenbray');
+      if (!entry) {
+        this.vortenbrayStatus = 'REJECTED: missing 012_vortenbray in registry';
+        return;
+      }
+      const instance = await this.assetLoader.acquire(entry, { hideContextNodes: true });
+      if (this.disposed) {
+        instance.release();
+        return;
+      }
+      instance.root.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const isFilament = /filament|ring/i.test(mesh.name);
+        const cap = isFilament ? 0.95 : 0.45;
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m of mats) {
+          const std = m as THREE.MeshStandardMaterial;
+          if (std && typeof std.emissiveIntensity === 'number') {
+            std.emissiveIntensity = Math.min(std.emissiveIntensity, cap);
+          }
+        }
+      });
+      this.vortenbrayInstance = instance;
+      this.carrier.scale.setScalar(62);
+      instance.placement.position.set(0, -4.0, 0);
+      this.carrier.add(instance.placement);
+      this.effects.configure(entry);
+      this.vortenbrayStatus = `RUNTIME_PASS (${instance.meshCount} meshes, ${instance.triangleCount} tris)`;
+    } catch (err) {
+      this.vortenbrayStatus = `ERROR: ${err instanceof Error ? err.message : String(err)}`;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Source replay control
+  // ---------------------------------------------------------------------------
+  private startReplayFromStep(_step: number): void {
+    this.replay.startPlayback(this.sim, sourceReplayTape());
+    this.sim.setRecordingEnabled(false);
+    this.lastState = this.sim.state;
+  }
+
+  private restartPerformance(nextStatus: CineStatus = 'idle'): void {
+    if (this.status === 'recording') this.finishRecording(false);
+    this.exitReview(true);
+    this.recorder.reset();
+    this.tracker.reset();
+    this.liveVisibleIds.clear();
+    this.visitedEvents.clear();
+    this.bestScores.clear();
+    this.startReplayFromStep(0);
+    this.clock = 0;
+    this.recClock = 0;
+    this.status = nextStatus;
+    this.paused = false;
+    this.hud.setRecordButton(false);
+    this.hud.setReviewMode(false);
+    this.hud.setStatus('Restarted: source replay returned to step 0. Previous performances stay in the list.');
+    this.refreshPathList();
+  }
+
+  private togglePause(): void {
+    if (this.status === 'review') return;
+    this.paused = !this.paused;
+    this.hud.setStatus(this.paused ? 'Paused: camera still live, replay clock held.' : 'Replay clock resumed.');
+  }
+
+  private advanceSource(dt: number): void {
+    if (this.status === 'review') return;
+    if (this.paused) {
+      // A paused camera still re-anchors the source clock to step 0 on demand.
+      return;
+    }
+    if (this.sim.state.stepCount >= SOURCE_REPLAY_SEQUENCE.endStep) {
+      this.paused = true;
+      this.hud.setStatus(
+        `Source replay reached its bounded end (step ${SOURCE_REPLAY_SEQUENCE.endStep} / ${SOURCE_REPLAY_SEQUENCE.simSeconds.toFixed(1)} s). Restart (X) to run it again.`,
+      );
+      return;
+    }
+    this.replay.advance(this.sim, dt);
+    if (!this.replay.isPlaying() && this.sim.state.stepCount >= SOURCE_REPLAY_SEQUENCE.endStep) {
+      this.paused = true;
+      this.hud.setStatus(
+        `Source replay reached its bounded end (step ${SOURCE_REPLAY_SEQUENCE.endStep} / ${SOURCE_REPLAY_SEQUENCE.simSeconds.toFixed(1)} s). Restart (X) to run it again.`,
+      );
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Recording
+  // ---------------------------------------------------------------------------
+  private toggleRecording(): void {
+    if (this.status === 'recording') this.finishRecording(true);
+    else this.beginRecording();
+  }
+
+  private beginRecording(): void {
+    if (this.status === 'review') this.exitReview(true);
+    this.recorder.reset();
+    this.tracker.reset();
+    this.liveVisibleIds.clear();
+    this.visitedEvents.clear();
+    this.bestScores.clear();
+    this.recClock = 0;
+    this.referenceAspect = this.camera.aspect;
+    this.referenceCamera = this.camera.clone();
+    this.referenceCamera.aspect = this.camera.aspect;
+    this.referenceCamera.updateProjectionMatrix();
+    this.startReplayFromStep(0);
+    this.paused = false;
+    this.status = 'recording';
+    this.hud.setRecordButton(true);
+    this.hud.setStatus('REC: perform one continuous take. 30 Hz transform samples, source replay untouched.');
+    this.refreshPathList();
+  }
+
+  private finishRecording(announce: boolean): void {
+    if (this.videoRecorder && this.videoRecorder.state === 'recording') {
+      try {
+        this.videoRecorder.stop();
+      } catch {
+        this.videoRecorder = null;
+      }
+    }
+    const samples = [...this.recorder.samples];
+    this.status = samples.length >= 2 && this.recorder.duration >= MIN_RECORD_SECONDS ? 'stopped' : 'idle';
+    this.hud.setRecordButton(false);
+    if (samples.length < 2 || this.recorder.duration < MIN_RECORD_SECONDS) {
+      this.hud.setStatus('Take discarded: a performance needs at least 1 second of recorded camera motion.');
+      return;
+    }
+    this.paused = true;
+    const manifest = this.buildManifest(
+      `My take · ${new Date().toLocaleTimeString()}`,
+      'performed',
+      samples,
+    );
+    this.ownPaths.push(manifest);
+    this.evidence.recorded = manifest;
+    this.hud.setStatus(
+      `Take stored (${manifest.durationSeconds.toFixed(1)} s). Coverage: ${manifest.metrics?.visibleEventCount ?? 0}/${manifest.metrics?.eventCount ?? 0} events captured. Press V to review the recorded camera path.`,
+    );
+    if (announce) this.refreshPathList();
+    else this.refreshPathList();
+  }
+
+  private buildManifest(name: string, kind: 'performed' | 'preset' | 'challenge', samples: CameraShotSample[]): CameraPathManifest {
+    const stride = manifestKeyframeStride(RECORD_HZ);
+    const keyframes = samples.filter((_, i) => i % stride === 0 || i === samples.length - 1);
+    const tracker = new CoverageTracker(this.oracle.events, {
+      useRaycast: true,
+      structuralMeshes: this.structuralMeshes,
+      keepEvaluations: true,
+    });
+    const aspect = this.referenceAspect;
+    for (const s of samples) tracker.observe(s, this.oracle.frameAt(s.step), aspect);
+    const metrics = tracker.summarize(samples);
+    metrics.biggestJumpMetres = largestGap(samples);
+    return {
+      format: 'starsilk-shot-path-manifest',
+      version: 1,
+      createdAt: new Date().toISOString(),
+      performanceName: name,
+      source: {
+        sequenceId: SOURCE_REPLAY_SEQUENCE.id,
+        label: SOURCE_REPLAY_SEQUENCE.label,
+        seed: SOURCE_REPLAY_SEQUENCE.seed,
+        theater: SOURCE_REPLAY_SEQUENCE.theater,
+        mode: SOURCE_REPLAY_SEQUENCE.mode,
+        startStep: samples[0].step,
+        endStep: samples[samples.length - 1].step,
+        sequenceStartStep: SOURCE_REPLAY_SEQUENCE.startStep,
+        sequenceEndStep: SOURCE_REPLAY_SEQUENCE.endStep,
+        sourceNote: SOURCE_REPLAY_SEQUENCE.sourceNote,
+      },
+      durationSeconds: samples[samples.length - 1].t,
+      sampleCount: samples.length,
+      sampleHz: RECORD_HZ,
+      startStep: samples[0].step,
+      endStep: samples[samples.length - 1].step,
+      keyframes,
+      samples,
+      editorial: {
+        easing: 'linear',
+        note: 'Keyframes are the editable shot path (slerp between them with linear position easing). Full-rate samples preserve the exact performed transforms for verification.',
+      },
+      metrics,
+    };
+    void kind;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Review
+  // ---------------------------------------------------------------------------
+  public get allPaths(): CameraPathManifest[] {
+    return [...PRESET_PATHS, ...this.ownPaths];
+  }
+
+  private toggleReview(): void {
+    if (this.status === 'review') {
+      this.exitReview();
+      return;
+    }
+    const paths = this.allPaths;
+    if (paths.length === 0) {
+      this.hud.setStatus('Nothing to review yet: record a take, or load a shipped path from the Performances list.');
+      return;
+    }
+    const index = this.ownPaths.length > 0 ? PRESET_PATHS.length + this.ownPaths.length - 1 : 0;
+    this.enterReview(index);
+  }
+
+  private enterReview(index: number): void {
+    const paths = this.allPaths;
+    if (index < 0 || index >= paths.length) return;
+    this.reviewIndex = index;
+    const manifest = paths[index];
+    if (this.status === 'recording') this.finishRecording(false);
+    this.status = 'review';
+    this.reviewT = 0;
+    this.reviewPlaying = true;
+    this.reviewHoldUntil = 0;
+    this.hud.setReviewMode(true, manifest.durationSeconds);
+    this.hud.setReviewPosition(0, manifest.durationSeconds);
+    this.hud.setRecordButton(false);
+    const first = manifest.samples[0];
+    this.referenceAspect = this.analysisCamera(manifest.performanceName).aspect;
+    this.referenceCamera = this.analysisCamera(manifest.performanceName).clone();
+    this.referenceCamera.aspect = this.camera.aspect;
+    this.referenceCamera.updateProjectionMatrix();
+    this.recomputeVisited(manifest);
+    this.lastSummary = manifest.metrics ?? this.evaluatePreset(index, false);
+    if (this.lastSummary && Math.abs(this.lastSummary.aspect - this.camera.aspect) > 0.12) {
+      const remeasured = this.evaluatePreset(index, false);
+      if (remeasured) this.lastSummary = remeasured;
+    }
+    this.replay.startPlayback(this.sim, sourceReplayTape());
+    this.sim.setRecordingEnabled(false);
+    this.hud.setStatus(
+      `Reviewing “${manifest.performanceName}” — recorded transforms drive the camera; the source replay clock stays authoritative.`,
+    );
+    void first;
+    this.refreshPathList(index);
+  }
+
+  private seekReview(t: number): void {
+    const manifest = this.allPaths[this.reviewIndex];
+    if (!manifest) return;
+    this.reviewT = THREE.MathUtils.clamp(t, 0, manifest.durationSeconds);
+    this.reviewHoldUntil = this.clock + 2.2;
+    const pose = poseAt(manifest.samples, this.reviewT);
+    // The deterministic core cannot rewind: a backwards scrub replays from step 0.
+    if (pose && pose.step < this.sim.state.stepCount) {
+      this.replay.startPlayback(this.sim, sourceReplayTape());
+      this.sim.setRecordingEnabled(false);
+      let guard = 0;
+      while (this.sim.state.stepCount < pose.step && guard++ < SOURCE_REPLAY_SEQUENCE.endStep + 8) {
+        this.replay.stepFixed(this.sim, FIXED_DT);
+        this.sim.state.recentEvents.length = 0;
+      }
+    }
+    this.hud.setReviewPosition(this.reviewT, manifest.durationSeconds);
+  }
+
+  private exitReview(silent = false): void {
+    if (this.status !== 'review' && !silent) return;
+    this.reviewIndex = -1;
+    this.reviewPlaying = false;
+    if (this.status === 'review') this.status = this.ownPaths.length > 0 ? 'stopped' : 'idle';
+    this.hud.setReviewMode(false);
+    if (!silent) this.hud.setStatus('Left review. The source replay is back under your camera control.');
+  }
+
+  private updateReview(dt: number): boolean {
+    const manifest = this.allPaths[this.reviewIndex];
+    if (this.status !== 'review' || !manifest) return false;
+    const holding = this.clock < this.reviewHoldUntil;
+    if (this.reviewPlaying && !holding) {
+      this.reviewT += dt;
+      if (this.reviewT >= manifest.durationSeconds) {
+        this.reviewT = manifest.durationSeconds;
+        this.reviewPlaying = false;
+      }
+    }
+    const pose = poseAt(manifest.samples, this.reviewT);
+    if (!pose) return false;
+    this.position.set(pose.position[0], pose.position[1], pose.position[2]);
+    this.camera.position.copy(this.position);
+    const q = new THREE.Quaternion(pose.rotation[0], pose.rotation[1], pose.rotation[2], pose.rotation[3]);
+    this.camera.quaternion.copy(q);
+    const euler = new THREE.Euler().setFromQuaternion(q, 'YXZ');
+    this.yaw = euler.y;
+    this.pitch = euler.x;
+    if (Math.abs(this.camera.fov - pose.fov) > 0.05) {
+      this.camera.fov = pose.fov;
+      this.camera.updateProjectionMatrix();
+    }
+    // The source clock is driven by the recorded step, sampled from actual sim time.
+    const targetStep = pose.step;
+    let guard = 0;
+    while (this.sim.state.stepCount < targetStep && guard++ < 400) {
+      this.replay.stepFixed(this.sim, FIXED_DT);
+      this.sim.state.recentEvents.length = 0;
+    }
+    this.lastSummary = manifest.metrics;
+    this.focus = pose.focus;
+    this.hud.setReviewFeed(pose.focus, manifest.durationSeconds, pose.step);
+    return true;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Camera
+  // ---------------------------------------------------------------------------
+  private baseSpeed(): number {
+    return this.reducedMotion ? 210 : 420;
+  }
+
+  private stableShake(): { x: number; y: number } {
+    if (!this.stableCamera) return { x: 0, y: 0 };
+    const t = this.clock;
+    const amp = this.reducedMotion ? 0 : 0.0016;
+    return {
+      x: Math.sin(t * 0.83) * amp + Math.sin(t * 2.11 + 1.3) * amp * 0.45,
+      y: Math.sin(t * 1.13 + 0.4) * amp * 0.7 + Math.sin(t * 2.73) * amp * 0.3,
+    };
+  }
+
+  private updateFreeCamera(dt: number): void {
+    const speed = this.baseSpeed();
+    const fwd = new THREE.Vector3(-Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), -Math.cos(this.yaw) * Math.cos(this.pitch));
+    const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    const desired = new THREE.Vector3();
+    if (this.moveIntent.has('forward')) desired.add(fwd);
+    if (this.moveIntent.has('back')) desired.sub(fwd);
+    if (this.moveIntent.has('right')) desired.add(right);
+    if (this.moveIntent.has('left')) desired.sub(right);
+    if (this.moveIntent.has('up')) desired.y += 1;
+    if (this.moveIntent.has('down')) desired.y -= 1;
+    if (desired.lengthSq() > 0) desired.normalize().multiplyScalar(speed);
+    const accel = this.reducedMotion ? 2.2 : 4.2;
+    this.velocity.lerp(desired, Math.min(1, dt * accel));
+    this.position.addScaledVector(this.velocity, dt);
+    this.position.x = THREE.MathUtils.clamp(this.position.x, -6200, 6200);
+    this.position.y = THREE.MathUtils.clamp(this.position.y, 220, 3800);
+    this.position.z = THREE.MathUtils.clamp(this.position.z, -4600, 4200);
+    this.resolveClearance();
+
+    const targetFov = this.fov;
+    if (Math.abs(this.camera.fov - targetFov) > 0.02) {
+      this.camera.fov = targetFov;
+      this.camera.updateProjectionMatrix();
+    }
+    this.camera.position.copy(this.position);
+    const shake = this.stableShake();
+    const euler = new THREE.Euler(this.pitch + this.smoothLook.y + shake.y, this.yaw + this.smoothLook.x + shake.x, 0, 'YXZ');
+    this.camera.quaternion.setFromEuler(euler);
+    this.smoothLook.x *= Math.max(0, 1 - dt * 8);
+    this.smoothLook.y *= Math.max(0, 1 - dt * 8);
+  }
+
+  private resolveClearance(): void {
+    for (const shell of this.clearanceShells) {
+      const d = this.position.distanceTo(shell.center);
+      if (d < shell.radius) {
+        const dir = new THREE.Vector3().subVectors(this.position, shell.center);
+        if (dir.lengthSq() < 1e-4) dir.set(0, 1, 0);
+        dir.normalize();
+        this.position.copy(shell.center).addScaledVector(dir, shell.radius);
+      }
+    }
+  }
+
+  private applyZoom(delta: number): void {
+    if (this.status === 'review') return;
+    this.fov = THREE.MathUtils.clamp(this.fov + delta * 0.012, FOV_MIN, FOV_MAX);
+    this.hud.setStatus(`Focal length: ${this.fov.toFixed(1)}° vertical FOV`);
+  }
+
+  private focusNearest(): void {
+    let best: FootageEvent | null = null;
+    let bestScore = -1;
+    const cam = composeCameraMatrix(
+      [this.camera.position.x, this.camera.position.y, this.camera.position.z],
+      [this.camera.quaternion.x, this.camera.quaternion.y, this.camera.quaternion.z, this.camera.quaternion.w],
+      this.camera.fov,
+      this.camera.aspect,
+    );
+    for (const ev of this.oracle.events) {
+      const p = new THREE.Vector3(ev.position.x, ev.position.y, ev.position.z);
+      const ndc = p.clone().project(cam);
+      if (ndc.z > 1 || ndc.z < -1) continue;
+      const off = Math.hypot(ndc.x, ndc.y);
+      const score = 1 - off;
+      if (score > bestScore) {
+        bestScore = score;
+        best = ev;
+      }
+    }
+    if (best) {
+      this.focus = this.camera.position.distanceTo(new THREE.Vector3(best.position.x, best.position.y, best.position.z));
+      this.hud.setStatus(`Focused ${best.label} at ${this.focus.toFixed(0)} m.`);
+    } else {
+      this.focus = Math.max(300, this.focus);
+      this.hud.setStatus('No source event on frame to focus; focus held.');
+    }
+  }
+
+  private toggleGuides(): void {
+    this.guideOn = !this.guideOn;
+    this.hud.setGuides(this.guideOn);
+  }
+
+  private toggleStable(): void {
+    this.stableCamera = !this.stableCamera;
+    this.hud.setStable(this.stableCamera);
+    this.hud.setStatus(
+      this.stableCamera
+        ? 'Stable camera: a small deterministic smoothing gate stands in for stabilization — a cinematic response, not physical rig data.'
+        : 'Direct camera look restored.',
+    );
+  }
+
+  private toggleReducedMotion(): void {
+    this.reducedMotion = !this.reducedMotion;
+    this.hud.setReduced(this.reducedMotion);
+    this.hud.setStatus(this.reducedMotion ? 'Reduced camera motion: translation and rotation scaled down.' : 'Full camera motion restored.');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Discrete placement
+  // ---------------------------------------------------------------------------
+  private discreteStations(): DiscreteStation[] {
+    const node = new THREE.Vector3(PHAROS_NODE_CENTER.x, PHAROS_NODE_CENTER.y, PHAROS_NODE_CENTER.z);
+    return [
+      { label: 'Observatory approach', hint: 'Wide establishing station matching the shipped observatory site', position: new THREE.Vector3(-1180, 1620, 2260), target: node.clone().add(new THREE.Vector3(0, 60, 260)), fov: 58 },
+      { label: 'Ring aperture', hint: 'On axis through the Fore Collar Ring', position: node.clone().add(new THREE.Vector3(0, 120, 1480)), target: node.clone().add(new THREE.Vector3(0, 40, 0)), fov: 46 },
+      { label: 'Upper assault lane', hint: 'Above the upper capital vector', position: new THREE.Vector3(-760, 2380, 1180), target: node.clone().add(new THREE.Vector3(-120, 620, 180)), fov: 50 },
+      { label: 'Lower penetration lane', hint: 'Beneath the lower capital vector', position: new THREE.Vector3(720, 360, 1180), target: node.clone().add(new THREE.Vector3(120, -560, 120)), fov: 50 },
+      { label: 'Citadel flank', hint: 'Lateral flank outside the Mid Citadel Ring', position: new THREE.Vector3(2180, 1500, -260), target: node.clone().add(new THREE.Vector3(0, 20, 60)), fov: 54 },
+      { label: 'Eclipse corridor', hint: 'Looking back along the Ruby Eclipse corridor', position: new THREE.Vector3(-1500, 2100, 1900), target: new THREE.Vector3(-620, 1500, -380), fov: 44 },
+      { label: 'Aft shroud', hint: 'Behind the Forward Node, aft shroud framing', position: new THREE.Vector3(-240, 1280, -2400), target: node.clone().add(new THREE.Vector3(0, 40, -320)), fov: 52 },
+      { label: 'Overwatch', hint: 'High overwatch across the whole node', position: new THREE.Vector3(0, 3300, 900), target: node.clone().add(new THREE.Vector3(0, 220, 0)), fov: 62 },
+    ];
+  }
+
+  private toggleDiscrete(): void {
+    this.discreteMode = !this.discreteMode;
+    if (this.discreteMode) {
+      this.hud.openDiscretePanel(
+        this.discreteStations().map((s) => ({ label: s.label, hint: s.hint })),
+        this.discreteIndex,
+      );
+      this.hud.setStatus('Discrete placement: pick a station with 1–8. Look is snapped, translation off — a fully static, accessible alternative.');
+    } else {
+      this.hud.closeDiscretePanel();
+      this.hud.setStatus('Discrete placement off: free camera restored.');
+    }
+  }
+
+  private placeAtStation(index: number): void {
+    const stations = this.discreteStations();
+    if (index < 0 || index >= stations.length) return;
+    this.discreteIndex = index;
+    const st = stations[index];
+    this.position.copy(st.position);
+    this.camera.position.copy(st.position);
+    const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(st.position, st.target, new THREE.Vector3(0, 1, 0)));
+    this.camera.quaternion.copy(q);
+    const euler = new THREE.Euler().setFromQuaternion(q, 'YXZ');
+    this.yaw = euler.y;
+    this.pitch = euler.x;
+    this.fov = st.fov;
+    this.camera.fov = st.fov;
+    this.camera.updateProjectionMatrix();
+    this.velocity.set(0, 0, 0);
+    this.focus = this.position.distanceTo(st.target);
+    this.hud.openDiscretePanel(
+      stations.map((s) => ({ label: s.label, hint: s.hint })),
+      index,
+    );
+    this.hud.setStatus(`Station ${index + 1}: ${st.label}. ${st.hint}.`);
+  }
+
+  private cycleShot(dir: number): void {
+    const count = this.discreteStations().length;
+    this.placeAtStation((this.discreteIndex + dir + count) % count);
+    if (!this.discreteMode) this.toggleDiscrete();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Frame loop
+  // ---------------------------------------------------------------------------
+  private renderOnce(rawDt: number): void {
+    const dt = Math.min(0.1, Math.max(0, rawDt));
+    this.clock += dt;
+    if (this.status === 'recording') this.recClock += dt;
+
+    const reviewing = this.updateReview(dt);
+    if (!reviewing) {
+      this.advanceSource(dt);
+      if (!this.discreteMode) this.updateFreeCamera(dt);
+      else {
+        this.camera.position.copy(this.position);
+        this.camera.quaternion.setFromEuler(new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ'));
+      }
+    }
+
+    const state = this.sim.state;
+    if (state !== this.lastState) {
+      this.lastState = state;
+    }
+    for (const ev of this.sim.drainEvents()) {
+      if (ev.kind === 'capital_fracture') {
+        this.lightRig.submitEmitter(new THREE.Vector3(ev.position.x, ev.position.y, ev.position.z), 0xff7b29, 2.6, 1500);
+      } else if (ev.kind === 'debris_cloud_entry') {
+        this.lightRig.submitEmitter(new THREE.Vector3(ev.position.x, ev.position.y, ev.position.z), 0xff6e24, 2.8, 1650);
+      }
+    }
+    this.envField.setTime(state.simTime);
+
+    this.sky.update(state.simTime, state, this.camera.position);
+    this.node.update(state.simTime, state);
+    this.fleetVisual.update(state, 1.0, this.camera.position);
+    this.lightRig.commitEmitters();
+
+    if (this.vortenbrayInstance) {
+      this.vortenbrayInstance.animator.update(reviewing || this.paused ? 0 : dt);
+    }
+
+    const lenses: ScreenLens[] = [];
+    if (this.quality !== 'low') {
+      const lens = projectLens(this.camera, new THREE.Vector3(PHAROS_ECLIPSE_POS.x, PHAROS_ECLIPSE_POS.y, PHAROS_ECLIPSE_POS.z), 900, 0.3);
+      if (lens) lenses.push(lens);
+    }
+    this.lensingPass.setLenses(lenses, this.camera.aspect);
+    this.renderer.info.reset();
+    this.composer.render();
+
+    // Recorder + live coverage, only while a take is live.
+    if (this.status === 'recording' && !reviewing) {
+      const sample = this.recorder.feed(
+        performance.now() / 1000,
+        state.stepCount,
+        state.simTime,
+        [this.camera.position.x, this.camera.position.y, this.camera.position.z],
+        [this.camera.quaternion.x, this.camera.quaternion.y, this.camera.quaternion.z, this.camera.quaternion.w],
+        this.camera.fov,
+        this.focus,
+        this.baseSpeed(),
+      );
+      if (sample) {
+        const evaluation = this.tracker.observe(sample, this.oracle.frameAt(sample.step), this.referenceAspect);
+        evaluation.visibleBreakdown.forEach((b) => {
+          this.visitedEvents.add(b.id);
+          this.bestScores.set(b.id, Math.max(this.bestScores.get(b.id) ?? 0, b.framing.score));
+        });
+        const visibleIds = new Set(evaluation.visibleEventIds);
+        const missed = this.oracle.events
+          .filter((e) => e.step <= sample.step && !this.visitedEvents.has(e.id) && !visibleIds.has(e.id))
+          .map((e) => e.label);
+        this.lastLiveEval = { visible: evaluation.visibleBreakdown.length, missed: missed.slice(-3) };
+        this.liveVisibleIds = new Set(evaluation.visibleEventIds);
+        if (this.recorder.isFull()) this.finishRecording(true);
+      }
+    }
+
+    const frameMs = rawDt * 1000;
+    this.frameTimes.push(frameMs);
+    if (this.frameTimes.length > 240) this.frameTimes.shift();
+    if (this.clock - this.lastHudMs > 0.25) {
+      this.lastHudMs = this.clock;
+      this.hud.setFrameStats(this.frameTimes);
+      this.updateHudLive();
+    }
+    // avoid unused warnings in strict builds
+    void this.vortenbrayStatus;
+    void this.structuralReady;
+    void this.reviewStartStep;
+    void this.videoRecorder;
+  }
+
+  private updateHudLive(): void {
+    const state = this.sim.state;
+    const now = this.clock;
+    void now;
+    const visibleNow = this.lastLiveEval.visible;
+    const paths = this.allPaths;
+    const evs = this.oracle.events.map((e) => ({
+      id: e.id,
+      label: e.label,
+      time: e.time,
+      step: e.step,
+      captured: this.visitedEvents.has(e.id),
+      bestScore: this.bestScores.get(e.id) ?? 0,
+      intended: false,
+    }));
+    const hudState: HudState = {
+      mode: this.status === 'review' ? 'review' : 'film',
+      sourceTitle: `${SOURCE_REPLAY_SEQUENCE.label} · ${SOURCE_REPLAY_SEQUENCE.subtitle}`,
+      sourceTicks: `seed ${SOURCE_REPLAY_SEQUENCE.seed} · Historical Reconstruction · deterministic 60 Hz · spectrum: empty command tape`,
+      replayStep: state.stepCount,
+      replayEndStep: SOURCE_REPLAY_SEQUENCE.endStep,
+      replayPlaying: this.replay.isPlaying() && !this.paused,
+      recording: this.status === 'recording',
+      recordSeconds: this.recorder.duration,
+      recordMaxSeconds: MAX_RECORD_SECONDS,
+      shotCount: this.recorder.count,
+      pathCount: paths.length,
+      paths: paths.map((p, i) => ({
+        name: p.performanceName,
+        kind: p.performanceName.startsWith('My take') ? 'performed' : p.source.sequenceId.startsWith('preset') ? 'preset' : 'challenge',
+        duration: p.durationSeconds,
+        captured: p.metrics?.visibleEventCount ?? 0,
+        total: p.metrics?.eventCount ?? this.oracle.events.length,
+        isLast: i === paths.length - 1,
+      })),
+      compositionOn: this.guideOn,
+      reducedMotion: this.reducedMotion,
+      discreteMode: this.discreteMode,
+      stableCamera: this.stableCamera,
+      sensitivity: this.sensitivity,
+      lastShotName: paths[this.reviewIndex]?.performanceName ?? '',
+      visibleNow,
+      missedNow: this.lastLiveEval.missed,
+      status: this.paused ? 'paused' : this.status === 'review' ? 'review' : 'live',
+      fps: 0,
+      p95Ms: 0,
+      frameTarget: 33.3,
+      coverage: this.lastSummary,
+      events: evs,
+    };
+    this.hud.update(hudState);
+  }
+
+  private lastSummary: CoverageSummary | null = null;
+
+  // ---------------------------------------------------------------------------
+  // Export + evidence
+  // ---------------------------------------------------------------------------
+  private refreshPathList(activeIndex = this.reviewIndex): void {
+    const paths = this.allPaths;
+    this.hud.renderPaths(
+      paths.map((p, i) => ({
+        name: p.performanceName,
+        kind: p.performanceName.startsWith('My take') ? 'performed' : p.source.sequenceId.startsWith('challenge') ? 'challenge' : 'preset',
+        duration: p.durationSeconds,
+        captured: p.metrics?.visibleEventCount ?? 0,
+        total: p.metrics?.eventCount ?? this.oracle.events.length,
+        isLast: i === paths.length - 1 && activeIndex !== i,
+      })),
+      (i) => this.enterReview(i),
+      (i) => this.loadTake(i),
+    );
+  }
+
+  private loadTake(index: number): void {
+    const manifest = this.allPaths[index];
+    if (!manifest) return;
+    if (this.status === 'recording') this.finishRecording(false);
+    this.recorder.reset();
+    for (const s of manifest.samples) this.recorder.samples.push({ ...s });
+    this.recomputeVisited(manifest);
+    this.status = 'stopped';
+    this.startReplayFromStep(manifest.startStep);
+    this.paused = true;
+    this.hud.setStatus(`Loaded “${manifest.performanceName}” into the recorder: ${manifest.samples.length} samples. Press V to review or REC to overwrite with a new take.`);
+    this.refreshPathList(index);
+  }
+
+  /** Fills the capture ledger from a path's measured (analytic) coverage. */
+  private recomputeVisited(manifest: CameraPathManifest): void {
+    this.visitedEvents.clear();
+    this.bestScores.clear();
+    const tracker = new CoverageTracker(this.oracle.events, {
+      useRaycast: false,
+      structuralMeshes: [],
+      keepEvaluations: true,
+    });
+    for (const s of manifest.samples) tracker.observe(s, this.oracle.frameAt(s.step), manifest.recordedAspect ?? this.camera.aspect);
+    for (const e of tracker.getEvaluations()) {
+      for (const b of e.visibleBreakdown) {
+        this.visitedEvents.add(b.id);
+        this.bestScores.set(b.id, Math.max(this.bestScores.get(b.id) ?? 0, b.framing.score));
+      }
+    }
+  }
+
+  private downloadJson(name: string, data: unknown): boolean {
+    try {
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private exportManifest(): void {
+    const latest = this.ownPaths[this.ownPaths.length - 1];
+    let payload = latest ?? this.evidence.recorded;
+    if (!payload && this.recorder.samples.length > 1) {
+      payload = this.buildManifest('My take (live recorder)', 'performed', [...this.recorder.samples]);
+    }
+    if (!payload) {
+      this.hud.setStatus('Nothing to export yet: record a take, or load a shipped path into the recorder.');
+      return;
+    }
+    if (this.downloadJson('starsilk-shot-path-manifest.json', payload)) {
+      this.hud.setStatus('Shot-path manifest downloaded (editable JSON: keyframes, samples, source bounds, coverage metrics).');
+    } else {
+      this.hud.setStatus('Manifest export failed in this environment.');
+    }
+  }
+
+  private exportEvidence(): void {
+    const bundle = {
+      format: 'starsilk-cinematography-evidence',
+      version: 1,
+      generatedAt: new Date().toISOString(),
+      source: {
+        ...SOURCE_REPLAY_SEQUENCE,
+        verification: this.oracle.verifyChronology(),
+        events: this.oracle.events,
+        liveBookmarks: this.sim.state.bookmarks.map((b) => ({ ...b })),
+      },
+      performances: {
+        presets: PRESET_PATHS.map((p) => ({
+          name: p.performanceName,
+          duration: p.durationSeconds,
+          samples: p.samples.length,
+          recordedAspect: p.recordedAspect,
+          metrics: p.metrics,
+        })),
+        recorded: this.evidence.recorded,
+        own: this.ownPaths,
+      },
+      limitations: [
+        'Composition, framing and occlusion metrics are heuristics computed from scene data, not objective artistic quality.',
+        'Occlusion uses conservative analytic proxies plus authored Forward Node raycasts; it is a model of the scene, not a pixel-truth test.',
+        'Coverage uses 200 m coverage radii around source event positions; an event counts as captured when it is on frame, unoccluded, and its centre is within the formal frame bounds.',
+        'Frame-time figures are software-rendered Chromium measurements used for comparative verification only.',
+      ],
+    };
+    if (this.downloadJson('starsilk-cinematography-evidence.json', bundle)) {
+      this.hud.setStatus('Evidence bundle downloaded: source chronology, event ledger, per-path coverage and heuristic limitations.');
+    } else {
+      this.hud.setStatus('Evidence export failed in this environment.');
+    }
+  }
+
+  private attemptVideoExport(): void {
+    const canvas = this.renderer.domElement;
+    const streamApi = (canvas as HTMLCanvasElement & { captureStream?: (fps?: number) => MediaStream }).captureStream;
+    if (typeof MediaRecorder === 'undefined' || typeof streamApi !== 'function') {
+      this.hud.setStatus('Local video export NOT SUPPORTED in this browser: MediaRecorder or canvas.captureStream is unavailable. The shot-path manifest remains the authoritative export.');
+      return;
+    }
+    if (this.status !== 'recording') this.beginRecording();
+    this.hud.setStatus('REC with local video export: recording the canvas during play (separate from transform sampling).');
+    if (!this.videoRecorder) {
+      try {
+        const stream = streamApi.apply(canvas, [RECORD_HZ]);
+        this.videoRecorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+        this.videoChunks = [];
+        this.videoRecorder.ondataavailable = (e) => {
+          if (e.data.size > 0) this.videoChunks.push(e.data);
+        };
+        this.videoRecorder.onstop = () => {
+          const blob = new Blob(this.videoChunks, { type: 'video/webm' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = 'starsilk-performed-take.webm';
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 2000);
+          this.hud.setStatus('Local video exported (WebM). Transform-sample recording is still the authoritative artifact.');
+          this.videoRecorder = null;
+          this.videoChunks = [];
+        };
+        this.videoRecorder.start();
+        console.log('[cine] video export started');
+      } catch (err) {
+        this.hud.setStatus(`Video export start failed: ${err instanceof Error ? err.message : String(err)}`);
+        this.videoRecorder = null;
+      }
+    }
+  }
+
+  private runSyntheticPerf(): void {
+    const times = [...this.frameTimes];
+    if (times.length === 0) {
+      this.hud.setStatus('No frame samples yet.');
+      return;
+    }
+    const sorted = [...times].sort((a, b) => a - b);
+    const p95 = sorted[Math.ceil(sorted.length * 0.95) - 1];
+    this.hud.setStatus(
+      `Foreground frame time over the last ${times.length} frames: p95 ${p95.toFixed(1)} ms (${p95 <= 33.3 ? 'meets' : 'over'} ≤33.3 ms). Software-rendered comparative measurement only.`,
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Input + lifecycle
+  // ---------------------------------------------------------------------------
+  private bindInputs(): void {
+    const el = this.renderer.domElement;
+    let dragging = false;
+    let lastX = 0;
+    let lastY = 0;
+    let pinchDist = 0;
+
+    const applyLook = (dx: number, dy: number, sens = 1) => {
+      if (this.status === 'review') return;
+      const k = 0.0034 * this.sensitivity * sens * (this.reducedMotion ? 0.45 : 1);
+      this.yaw -= dx * k;
+      this.pitch = THREE.MathUtils.clamp(this.pitch - dy * k, -1.25, 1.25);
+      if (this.stableCamera) {
+        this.smoothLook.x += dx * 0.0006;
+        this.smoothLook.y -= dy * 0.0006;
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+      const code = e.code;
+      if (code === 'Space') {
+        e.preventDefault();
+        this.togglePause();
+        return;
+      }
+      if (code === 'KeyR' && !e.ctrlKey && !e.metaKey) {
+        this.toggleRecording();
+        return;
+      }
+      if (code === 'KeyV') {
+        this.toggleReview();
+        return;
+      }
+      if (code === 'KeyX') {
+        this.restartPerformance();
+        return;
+      }
+      if (code === 'KeyG') {
+        this.toggleGuides();
+        return;
+      }
+      if (code === 'KeyM') {
+        this.toggleReducedMotion();
+        return;
+      }
+      if (code === 'KeyK') {
+        this.toggleStable();
+        return;
+      }
+      if (code === 'KeyH') {
+        this.hud.toggleHelp();
+        return;
+      }
+      if (code === 'KeyL') {
+        this.hud.toggleShotList();
+        return;
+      }
+      if (code === 'KeyO' && !e.shiftKey) {
+        this.exportManifest();
+        return;
+      }
+      if (code === 'Tab') {
+        e.preventDefault();
+        if (this.discreteMode && !e.shiftKey) this.cycleShot(1);
+        else if (this.discreteMode) this.cycleShot(-1);
+        else this.toggleDiscrete();
+        return;
+      }
+      if (code === 'Escape') {
+        if (this.status === 'review') this.exitReview();
+        else if (this.discreteMode) this.toggleDiscrete();
+        return;
+      }
+      const digits = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8'];
+      const di = digits.indexOf(code);
+      if (di >= 0) {
+        this.placeAtStation(di);
+        if (!this.discreteMode) this.toggleDiscrete();
+        return;
+      }
+      if (code === 'BracketRight') {
+        this.focus = Math.max(120, this.focus * 0.9);
+        return;
+      }
+      if (code === 'BracketLeft') {
+        this.focus = Math.min(9000, this.focus * 1.1);
+        return;
+      }
+      if (code === 'KeyF') {
+        this.focusNearest();
+        return;
+      }
+      const intent = this.intentForCode(code);
+      if (intent) {
+        e.preventDefault();
+        if (this.status === 'review') this.exitReview();
+        this.moveIntent.add(intent);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      const intent = this.intentForCode(e.code);
+      if (intent) this.moveIntent.delete(intent);
+    };
+
+    const onMouseDown = (e: MouseEvent) => {
+      if (this.status === 'review') return;
+      dragging = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      if (this.discreteMode) this.toggleDiscrete();
+    };
+    const onMouseMove = (e: MouseEvent) => {
+      if (!dragging || this.status === 'review') return;
+      applyLook(e.clientX - lastX, e.clientY - lastY);
+      lastX = e.clientX;
+      lastY = e.clientY;
+    };
+    const onMouseUp = () => {
+      dragging = false;
+    };
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      if (this.status === 'review') return;
+      this.applyZoom(e.deltaY * 0.5);
+    };
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 1) {
+        dragging = true;
+        lastX = e.touches[0].clientX;
+        lastY = e.touches[0].clientY;
+      } else if (e.touches.length === 2) {
+        pinchDist = Math.hypot(
+          e.touches[0].clientX - e.touches[1].clientX,
+          e.touches[0].clientY - e.touches[1].clientY,
+        );
+      }
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 1 && dragging) {
+        applyLook(e.touches[0].clientX - lastX, e.touches[0].clientY - lastY, 1.2);
+        lastX = e.touches[0].clientX;
+        lastY = e.touches[0].clientY;
+      } else if (e.touches.length === 2) {
+        const nd = Math.hypot(
+          e.touches[0].clientX - e.touches[1].clientX,
+          e.touches[0].clientY - e.touches[1].clientY,
+        );
+        this.applyZoom((pinchDist - nd) * 2);
+        pinchDist = nd;
+      }
+    };
+    const onTouchEnd = () => {
+      dragging = false;
+    };
+
+    const onResize = () => {
+      const w = this.container.clientWidth || window.innerWidth;
+      const h = Math.max(1, this.container.clientHeight || window.innerHeight);
+      this.camera.aspect = w / h;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(w, h);
+      this.composer.setSize(w, h);
+    };
+
+    const onContextMenu = (e: MouseEvent) => e.preventDefault();
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    el.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+    el.addEventListener('wheel', onWheel, { passive: false });
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: true });
+    el.addEventListener('touchend', onTouchEnd);
+    el.addEventListener('contextmenu', onContextMenu);
+    window.addEventListener('resize', onResize);
+
+    this.cleanup.push(
+      () => window.removeEventListener('keydown', onKeyDown),
+      () => window.removeEventListener('keyup', onKeyUp),
+      () => el.removeEventListener('mousedown', onMouseDown),
+      () => window.removeEventListener('mousemove', onMouseMove),
+      () => window.removeEventListener('mouseup', onMouseUp),
+      () => el.removeEventListener('wheel', onWheel),
+      () => el.removeEventListener('touchstart', onTouchStart),
+      () => el.removeEventListener('touchmove', onTouchMove),
+      () => el.removeEventListener('touchend', onTouchEnd),
+      () => el.removeEventListener('contextmenu', onContextMenu),
+      () => window.removeEventListener('resize', onResize),
+    );
+  }
+
+  private intentForCode(code: string): 'forward' | 'back' | 'left' | 'right' | 'up' | 'down' | null {
+    switch (code) {
+      case 'KeyW':
+      case 'ArrowUp':
+        return 'forward';
+      case 'KeyS':
+      case 'ArrowDown':
+        return 'back';
+      case 'KeyA':
+      case 'ArrowLeft':
+        return 'left';
+      case 'KeyD':
+      case 'ArrowRight':
+        return 'right';
+      case 'KeyE':
+        return 'up';
+      case 'KeyQ':
+        return 'down';
+      default:
+        return null;
+    }
+  }
+
+  private analysisCamera(name: string): THREE.PerspectiveCamera {
+    const existing = this.analysisCameras.get(name);
+    if (existing) return existing;
+    const cam = new THREE.PerspectiveCamera(52, this.camera.aspect, 2.5, 26000);
+    this.analysisCameras.set(name, cam);
+    return cam;
+  }
+
+  /**
+   * Applies the metrics computed offline by scripts/cine/filmSourceReplay.ts
+   * (full raycast evaluation, 1440x900). Nothing is recomputed at startup, so
+   * loading the experience stays fast; live re-measurement is available on demand.
+   */
+  private applyBakedPresetMetrics(): void {
+    PRESET_PATHS.forEach((manifest, i) => {
+      const baked = BAKED_PRESET_METRICS[i];
+      if (!baked) return;
+      manifest.metrics = baked.metrics;
+      manifest.recordedAspect = baked.recordedAspect;
+      this.presetSummaries[i] = baked.metrics;
+    });
+    this.evidence.presets = PRESET_PATHS.map((p) => ({ ...p }));
+    this.lastSummary = this.presetSummaries[0] ?? null;
+  }
+
+  public getPresetSummaries(): CoverageSummary[] {
+    return this.presetSummaries;
+  }
+
+  public setQuality(preset: QualityPresetId): void {
+    this.quality = preset;
+    this.governor.setPreset(preset);
+    this.bloomPass.quality = preset;
+    const ratio = Math.min(window.devicePixelRatio || 1, preset === 'low' ? 1 : preset === 'balanced' ? 1.5 : 1.75);
+    this.renderer.setPixelRatio(ratio);
+    this.composer.setPixelRatio(ratio);
+    this.bloomPass.enabled = preset !== 'low';
+    this.lightRig.setQuality(preset);
+    this.camera.updateProjectionMatrix();
+  }
+
+  private chooseInitialQuality(): QualityPresetId {
+    const coarse = matchMedia('(pointer: coarse)').matches;
+    return coarse ? 'low' : 'balanced';
+  }
+
+  private scheduleFrame(): void {
+    if (this.rafId !== null || this.disposed) return;
+    this.rafId = requestAnimationFrame(this.loop);
+  }
+
+  private readonly loop = (now: number): void => {
+    this.rafId = null;
+    if (this.disposed) return;
+    const frameMs = this.lastMs === null ? 0 : now - this.lastMs;
+    this.lastMs = now;
+    this.governor.recordFrameMs(frameMs);
+    this.renderOnce(frameMs / 1000);
+    this.scheduleFrame();
+  };
+
+  public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+    this.cleanup.forEach((fn) => fn());
+    this.cleanup.length = 0;
+    this.videoRecorder?.stop();
+    this.vortenbrayInstance?.release();
+    this.effects.clearEffects();
+    this.assetLoader.disposeAll();
+    this.fleetVisual.dispose();
+    this.sky.dispose();
+    this.node.dispose();
+    for (const pass of this.composer.passes) pass.dispose();
+    this.composer.dispose();
+    this.renderer.dispose();
+    this.renderer.domElement.remove();
+  }
+
+  private installDebugBridge(): void {
+    const win = window as unknown as Record<string, unknown>;
+    const bridge = {
+      getState: () => ({
+        status: this.status,
+        paused: this.paused,
+        step: this.sim.state.stepCount,
+        simTime: this.sim.state.simTime,
+        replayPlaying: this.replay.isPlaying(),
+        recorderSamples: this.recorder.count,
+        recorderDuration: this.recorder.duration,
+        reviewIndex: this.reviewIndex,
+        reviewT: this.reviewT,
+        paths: this.allPaths.map((p) => p.performanceName),
+        events: this.oracle.events,
+        source: SOURCE_REPLAY_SEQUENCE,
+        sourceVerification: this.oracle.verifyChronology(),
+      }),
+      getCamera: () => ({
+        position: this.camera.position.toArray(),
+        quaternion: this.camera.quaternion.toArray(),
+        fov: this.camera.fov,
+        focus: this.focus,
+      }),
+      record: () => {
+        if (this.status !== 'recording') this.beginRecording();
+        return this.status;
+      },
+      stop: () => {
+        if (this.status === 'recording') this.finishRecording(true);
+        return this.status;
+      },
+      review: (index?: number) => {
+        if (index === undefined) this.toggleReview();
+        else this.enterReview(index);
+        return this.status;
+      },
+      loadTake: (index: number) => this.loadTake(index),
+      restart: () => this.restartPerformance(),
+      setMove: (intent: 'forward' | 'back' | 'left' | 'right' | 'up' | 'down', on: boolean) => {
+        if (on) this.moveIntent.add(intent);
+        else this.moveIntent.delete(intent);
+      },
+      look: (dx: number, dy: number) => {
+        this.yaw -= dx * 0.0034 * this.sensitivity;
+        this.pitch = THREE.MathUtils.clamp(this.pitch - dy * 0.0034 * this.sensitivity, -1.25, 1.25);
+      },
+      setLook: (yaw: number, pitch: number) => {
+        this.yaw = yaw;
+        this.pitch = pitch;
+      },
+      setFov: (fov: number) => {
+        this.fov = THREE.MathUtils.clamp(fov, FOV_MIN, FOV_MAX);
+      },
+      setFocus: (m: number) => {
+        this.focus = m;
+      },
+      toggleGuides: () => this.toggleGuides(),
+      toggleReducedMotion: () => this.toggleReducedMotion(),
+      toggleStable: () => this.toggleStable(),
+      toggleDiscrete: () => this.toggleDiscrete(),
+      placeAtStation: (i: number) => this.placeAtStation(i),
+      pause: (on: boolean) => {
+        this.paused = on;
+      },
+      getSummary: () => this.lastSummary,
+      getPaths: () => this.allPaths,
+      exportManifest: () => {
+        this.exportManifest();
+        return this.allPaths[this.allPaths.length - 1] ?? this.evidence.recorded;
+      },
+      exportEvidence: (): unknown => {
+        return {
+          source: { ...SOURCE_REPLAY_SEQUENCE, verification: this.oracle.verifyChronology(), events: this.oracle.events },
+          paths: this.allPaths,
+          liveBookmarks: this.sim.state.bookmarks.map((b) => ({ ...b })),
+        };
+      },
+      getFrameTimes: () => [...this.frameTimes],
+      getCoverage: (index: number) => this.allPaths[index]?.metrics ?? null,
+      runPresetEvaluation: (index: number) => this.evaluatePreset(index),
+      startVideoExport: () => this.attemptVideoExport(),
+      getVideoStatus: () => (this.videoRecorder ? this.videoRecorder.state : 'idle'),
+      getVortenbrayStatus: () => this.vortenbrayStatus,
+      setQuality: (preset: QualityPresetId) => this.setQuality(preset),
+      dispose: () => this.dispose(),
+    };
+    win.__STARSILK_CINE__ = bridge;
+    this.cleanup.push(() => {
+      if (win.__STARSILK_CINE__ === bridge) delete win.__STARSILK_CINE__;
+    });
+  }
+
+  /** Re-evaluates a shipped preset path against the live scene data and caches the metrics. */
+  public evaluatePreset(index: number, useRaycast = true): CoverageSummary | null {
+    const manifest = this.allPaths[index];
+    if (!manifest) return null;
+    const tracker = new CoverageTracker(this.oracle.events, {
+      useRaycast: true,
+      structuralMeshes: this.structuralMeshes,
+      keepEvaluations: true,
+    });
+    const aspect = this.analysisCamera(manifest.performanceName).aspect;
+    for (const s of manifest.samples) tracker.observe(s, this.oracle.frameAt(s.step), aspect);
+    const summary = tracker.summarize(manifest.samples);
+    summary.biggestJumpMetres = largestGap(manifest.samples);
+    if (!useRaycast && manifest.recordedAspect !== undefined) {
+      // Analytic pass at the viewer's aspect: keep the canonical recorded aspect label.
+      summary.aspect = aspect;
+    }
+    manifest.recordedAspect = manifest.recordedAspect ?? aspect;
+    manifest.metrics = summary;
+    if (this.status !== 'review') this.lastSummary = summary;
+    return summary;
+  }
+
+  public getOracle(): SourceReplayOracle {
+    return this.oracle;
+  }
+
+  public getPresets(): CameraPathManifest[] {
+    return PRESET_PATHS;
+  }
+
+  public getSimFrame(step: number): ReplayFrame | null {
+    return this.oracle.frameAt(step);
+  }
+
+  public getSimState(): import('../sim/types').SimulationState {
+    return this.sim.state;
+  }
+
+  public getStructuralMeshes(): THREE.Object3D[] {
+    return this.structuralMeshes;
+  }
+
+  public getRecordedManifest(): CameraPathManifest | null {
+    return this.evidence.recorded;
+  }
+
+  public setEvidencePresets(paths: CameraPathManifest[]): void {
+    this.evidence.presets = paths;
+  }
+
+  public getPanels(): { camera: THREE.PerspectiveCamera } {
+    return { camera: this.camera };
+  }
+}
+
+function largestGap(samples: CameraShotSample[]): number {
+  let max = 0;
+  for (let i = 1; i < samples.length; i++) {
+    const a = samples[i - 1];
+    const b = samples[i];
+    max = Math.max(
+      max,
+      Math.hypot(b.position[0] - a.position[0], b.position[1] - a.position[1], b.position[2] - a.position[2]),
+    );
+  }
+  return Number(max.toFixed(1));
+}

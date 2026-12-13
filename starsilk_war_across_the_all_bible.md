@@ -52,3 +52,38 @@ An additive engineering, visual, and canonical log for the production of **Stars
 
 
 
+
+## STRINGENCY — Cinematography Challenge (`cine.html`)
+
+**Decision.** Ship the cinematography brief as a *separate* Three.js entry point
+rather than a fifth game mode, so the shipped theater, HUD, replay and canon stay
+byte-identical. `vite.config.ts` gains a second rollup input (`cine.html`).
+
+**Filmed material.** One source-supported sequence only: Pharos, Historical
+Reconstruction, seed `20261209`, steps `0 → 2400` of the untouched deterministic
+replay (empty command tape). `src/cine/sourceReplay.ts` pre-rolls it through the
+shipped `ReplayController` to derive ground truth and verifies that the six
+capital fractures keep their exact chronology.
+
+**Recording.** Camera transforms (`position`, quaternion, vertical FOV, focus
+distance, flight speed, exact replay step) at a fixed 30 Hz, hard-capped at 60 s
+(≤ 1800 samples). No framebuffer video during play; review interpolates the
+recorded transforms and steps the authoritative replay to each sample's `step`.
+The manifest exports 2 Hz keyframes (editable path) plus the full-rate samples.
+
+**Measurement.** Three layers, all scene data: analytic frustum + readability
+gates + occlusion (solid-spine capsules, heavy-hull voxels, authored-mesh
+raycasts — never a naive sphere around the hollow rings); a 10 fps footprint
+rasterizer with real world-space vessel spheres and depth; and continuity
+(jump / p95 angular rate / p95 jerk / longest empty stretch). Every figure is
+labelled a heuristic. Absences are reported, never substituted.
+
+**Shipped performances.** Path A (approach / aperture / aft, calm, 6/6) and path
+B (penetration / fracture / shroud, punchy, 5/6 with a genuinely absent 12.72 s
+fracture) double as the coverage challenge. They differ in coverage by
+construction and are re-verified on every `npm run cine:verify`.
+
+**Boundaries honoured.** No edits to the game core; no generated events; no
+fictional camera vessel in the scene; no deployment, paid compute or generation
+APIs. Browser-dependent claims (frame-time p95, `MediaRecorder`, touch input) are
+explicitly `NOT TESTED` in this environment, which cannot run Chromium.

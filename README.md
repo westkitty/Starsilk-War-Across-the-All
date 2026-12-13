@@ -7,6 +7,19 @@ A real-time 3D celestial warfare experience built with Three.js, TypeScript, and
 ## Live Preview
 - **GitHub Pages (`v1.0.1`)**: https://westkitty.github.io/Starsilk-War-Across-the-All/
 
+## STRINGENCY — Cinematography Challenge
+
+A separate Three.js cinematography experience filmed over the existing Pharos replay:
+**`/cine.html`** (the game itself remains at `/`). Perform a continuous 30–60 s
+camera one-take through an unaltered deterministic battle, record actual camera
+transforms at 30 Hz, and review measured — never substituted — coverage.
+Two shipped performed paths, an editable shot-path manifest export, and honest
+absences are documented in [docs/cine/README.md](./docs/cine/README.md).
+
+```bash
+npm run cine:verify   # offline evidence: chronology, coverage, footage, genuine absences
+```
+
 ## macOS Dock Launcher
 
 [Build the macOS launcher](./macos/README.md) to play the bundled game offline in a dedicated Brave window.
@@ -34,3 +47,4 @@ npm run e2e:aureal -- http://localhost:4173
 ```
 
 See [AGENTS.md](./AGENTS.md), [OPERATIONAL_STATE.md](./OPERATIONAL_STATE.md), and [VALIDATION_REPORT.md](./VALIDATION_REPORT.md) for architecture, provenance, and validation evidence.
+See [docs/cine/README.md](./docs/cine/README.md) for the STRINGENCY cinematography challenge, its controls, measured coverage, acceptance evidence and limitations.

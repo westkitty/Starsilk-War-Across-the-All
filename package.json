@@ -10,6 +10,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "validate:assets": "node scripts/validate_assets.mjs",
+    "cine:verify": "vite-node scripts/cine/filmSourceReplay.ts -- --verify",
+    "cine:evidence": "vite-node scripts/cine/filmSourceReplay.ts",
     "e2e:m1": "node scripts/e2e/verifyM1.mjs",
     "e2e:sector-te": "node scripts/e2e/verifySectorTe.mjs",
     "e2e:pharos": "node scripts/e2e/verifyPharos.mjs",
@@ -23,8 +25,10 @@
   "devDependencies": {
     "@types/node": "22.15.3",
     "@types/three": "0.174.0",
+    "jsdom": "^25.0.1",
     "typescript": "5.7.3",
     "vite": "6.4.6",
+    "vite-node": "6.0.0",
     "vitest": "5.1.2"
   }
 }
