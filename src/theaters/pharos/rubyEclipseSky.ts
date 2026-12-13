@@ -15,8 +15,9 @@ export interface PharosSkyHandle {
   /**
    * Radius of the solid occulting world (metres). Read-only downstream fact, kept
    * here so screen-space lensing is sized from the mesh instead of a typed-in
-   * constant: the corona ring peaks at ~0.345 of a 5,400 m billboard, which sits
-   * inside this limb, so ~0.94 of the disk radius is the visible glint radius.
+   * constant: the corona chromosphere ring peaks at 0.345 of a 5,400 m billboard
+   * (931.5 m from centre), which sits just inside this limb, so 0.991 of the disk
+   * radius is where the visible glint actually is.
    */
   eclipseOccultRadius: number;
   setOverlayVisible(visible: boolean): void;
