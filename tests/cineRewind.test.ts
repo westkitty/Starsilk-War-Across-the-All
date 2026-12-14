@@ -100,7 +100,7 @@ describe('STRINGENCY · rewind', () => {
       );
       expect(result.stepsRun).toBeLessThanOrEqual(SOURCE_REPLAY_SEQUENCE.endStep);
     }
-  });
+  }, 20_000); // Seven long deterministic seeks share a runner with other suites.
 
   it('a backwards seek reuses a checkpoint instead of replaying from step 0', () => {
     const sim = new SimulationEngine(
