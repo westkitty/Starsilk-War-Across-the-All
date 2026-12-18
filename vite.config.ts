@@ -23,6 +23,7 @@ export default defineConfig({
       input: {
         main: resolve(__dirname, 'index.html'),
         cine: resolve(__dirname, 'cine.html'),
+        forge: resolve(__dirname, 'forgelab.html'),
       },
     },
   },

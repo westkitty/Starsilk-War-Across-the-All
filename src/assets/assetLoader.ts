@@ -236,3 +236,55 @@ export class DrakkenAssetLoader {
     this.inflight.clear();
   }
 }
+
+/** Separate, static workshop fixture. Never enters a DRAXIS or campaign registry. */
+export interface ForgeFixture {
+  root: THREE.Object3D;
+  meshCount: number;
+  release(): void;
+}
+export async function loadForgeFixture(
+  filename: string,
+  bytesExpected: number,
+  signal?: AbortSignal,
+): Promise<ForgeFixture> {
+  if (!/^[a-z0-9-]+\.glb$/.test(filename) || !Number.isInteger(bytesExpected) || bytesExpected < 20) {
+    throw new AssetLoadRejectedError(filename, 'Invalid allowlisted workshop model record.');
+  }
+  const response = await fetch(new URL('./assets/forge/' + filename, document.baseURI), { signal });
+  if (!response.ok) throw new AssetLoadRejectedError(filename, 'Model request failed (' + response.status + ').');
+  const bytes = await response.arrayBuffer();
+  if (bytes.byteLength !== bytesExpected) {
+    throw new AssetLoadRejectedError(filename, 'Byte length differs from the verified workshop manifest.');
+  }
+  const header = new DataView(bytes);
+  if (header.getUint32(0, true) !== 0x46546c67 || header.getUint32(4, true) !== 2 || header.getUint32(8, true) !== bytesExpected ||
+      header.getUint32(16, true) !== 0x4e4f534a || 20 + header.getUint32(12, true) > bytesExpected) {
+    throw new AssetLoadRejectedError(filename, 'Model does not have the expected GLB 2.0 header.');
+  }
+  const spec = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 20, header.getUint32(12, true)))) as {
+    buffers?: { uri?: string }[];
+    images?: { uri?: string }[];
+  };
+  if (spec.buffers?.some(buffer => buffer.uri) || spec.images?.some(image => image.uri)) {
+    throw new AssetLoadRejectedError(filename, 'Workshop fixtures must not request external resources.');
+  }
+  const gltf = await new GLTFLoader().parseAsync(bytes, '');
+  let meshCount = 0;
+  gltf.scene.traverse(node => { if ((node as THREE.Mesh).isMesh) meshCount++; });
+  if (!meshCount || signal?.aborted) {
+    disposeTemplate(gltf);
+    throw new AssetLoadRejectedError(filename, !meshCount ? 'No renderable meshes.' : 'Acquisition was cancelled.');
+  }
+  let released = false;
+  return {
+    root: gltf.scene,
+    meshCount,
+    release() {
+      if (released) return;
+      released = true;
+      gltf.scene.removeFromParent();
+      disposeTemplate(gltf);
+    },
+  };
+}

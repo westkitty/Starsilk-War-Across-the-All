@@ -729,3 +729,7 @@ input[type='checkbox']:focus-visible {
   color: var(--accent-amber);
 }
 
+
+/* Optional noncanonical workshop; kept outside fleet controls. */
+.hud-forge-link { display: inline-flex; align-items: center; min-height: 44px; align-self: flex-start; color: #86defd; padding: 0 10px; }
+.hud-forge-link:focus-visible { outline: 2px solid #96e7ff; outline-offset: 2px; }

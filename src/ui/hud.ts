@@ -622,7 +622,14 @@ export class TacticalHud {
     this.bookmarkListEl = document.createElement('div');
     this.bookmarkListEl.className = 'bookmark-list';
 
-    dirPanel.append(dirTop, repRow, bmTitle, this.bookmarkListEl);
+    const observationLab = document.createElement('a');
+    observationLab.href = './forgelab.html';
+    observationLab.target = '_blank';
+    observationLab.rel = 'noopener';
+    observationLab.className = 'hud-forge-link';
+    observationLab.textContent = 'Forge Observation Lab ↗';
+    observationLab.title = 'Opens a noncanonical asset workshop in a new tab';
+    dirPanel.append(dirTop, repRow, bmTitle, this.bookmarkListEl, observationLab);
 
     // 3. 65-Model Inspection Bay Tab
     const bayPanel = document.createElement('div');

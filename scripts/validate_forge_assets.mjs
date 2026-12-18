@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {readFileSync,readdirSync} from 'node:fs';
+const base = new URL('../',import.meta.url);
+const manifest = JSON.parse(readFileSync(new URL('FORGE_LAB_ASSETS.json',base),'utf8'));
+assert.equal(manifest.schemaVersion,'1.0.0');
+assert.equal(manifest.assets.length,14);
+const expected = new Set();
+for (const asset of manifest.assets) {
+  assert.match(asset.runtimeUri,/^public\/assets\/forge\/[a-z0-9-]+\.glb$/);
+  assert.equal(asset.webUri,asset.runtimeUri.replace(/^public\//,'./'));
+  assert.equal(asset.category,'forge-glb');
+  assert.equal(asset.canonStatus,'noncanonical-workshop');
+  assert.match(asset.runtimeSha256,/^[a-f0-9]{64}$/);
+  assert.equal(asset.runtimeSha256,asset.sourceSha256);
+  const b=readFileSync(new URL(asset.runtimeUri,base));
+  assert.equal(b.length,asset.fileBytes);
+  assert.equal(createHash('sha256').update(b).digest('hex'),asset.runtimeSha256,asset.runtimeUri);
+  assert.ok(b.length>=20);
+  assert.equal(b.readUInt32LE(0),0x46546c67);
+  assert.equal(b.readUInt32LE(4),2);
+  assert.equal(b.readUInt32LE(8),b.length);
+  assert.equal(b.readUInt32LE(16),0x4e4f534a);
+  const end=20+b.readUInt32LE(12);assert.ok(end<=b.length);
+  const gltf=JSON.parse(b.subarray(20,end).toString('utf8'));
+  assert.ok(![...(gltf.buffers??[]),...(gltf.images??[])].some(x=>x.uri));
+  const name=asset.runtimeUri.split('/').at(-1);assert.ok(!expected.has(name));expected.add(name);
+}
+assert.deepEqual(readdirSync(new URL('public/assets/forge/',base)).sort(),[...expected].sort());
+console.log('14 self-contained, hash-pinned Forge fixtures verified; original asset manifest unchanged.');

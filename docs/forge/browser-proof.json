@@ -1,0 +1,20 @@
+{
+  "chromium": "158.0.8127.0",
+  "localServer": true,
+  "mobileViewport": 390,
+  "results": [
+    "campaign Tools → Director opens native lab separately",
+    "10-04 original GLB renders; shutter stops approach, opens, and crossing increments",
+    "50-21 matched specimens and original 5-ship true-scale lineup",
+    "50-22 three relay states, reduced motion defeats pulse",
+    "50-23 original shell moves and hides independently",
+    "50-24 cargo visibility changes actual pixels; close and wide shot",
+    "50-25 six native camera views and a parsed real matrix download",
+    "50-26 three light rigs on fixed camera, parsed real lighting download, no mobile overflow",
+    "invalid fixture refuses rendering and does not expose traversal"
+  ],
+  "exceptions": [],
+  "badRequests": [],
+  "externalRequests": [],
+  "physicalDevice": false
+}

@@ -1,0 +1,355 @@
+{
+  "schemaVersion": "1.0.0",
+  "assets": [
+    {
+      "id": "forge_fleet",
+      "subject": "fleet",
+      "category": "forge-glb",
+      "canonStatus": "noncanonical-workshop",
+      "runtimeUri": "public/assets/forge/fleet.glb",
+      "webUri": "./assets/forge/fleet.glb",
+      "donor": {
+        "source": "Original DEX//FORGE build 50-21"
+      },
+      "licenseAndPermission": "Original synthetic studio fixture commissioned for this integration; contains no third-party visual material.",
+      "status": "BYTES_VERIFIED",
+      "fileBytes": 22760,
+      "sourceSha256": "4ec77d89fd7e1bfe6fc85a9560cb1a916e57103ea56ef83cd8fa4b8685364527",
+      "runtimeSha256": "4ec77d89fd7e1bfe6fc85a9560cb1a916e57103ea56ef83cd8fa4b8685364527",
+      "gltf": {
+        "version": "2.0",
+        "meshes": 35,
+        "textures": 0
+      },
+      "allowedTheaters": [
+        "forge-observation-lab-only"
+      ],
+      "loaderOwnership": "src/assets/assetLoader.ts (lazy workshop acquisition)"
+    },
+    {
+      "id": "forge_pod-interior",
+      "subject": "pod-interior",
+      "category": "forge-glb",
+      "canonStatus": "noncanonical-workshop",
+      "runtimeUri": "public/assets/forge/pod-interior.glb",
+      "webUri": "./assets/forge/pod-interior.glb",
+      "donor": {
+        "source": "Original DEX//FORGE build 50-23"
+      },
+      "licenseAndPermission": "Original synthetic studio fixture commissioned for this integration; contains no third-party visual material.",
+      "status": "BYTES_VERIFIED",
+      "fileBytes": 5564,
+      "sourceSha256": "ec9197ca5e75e8bd1e4ec00b09f591d8f37364f5c4b03e1fdd5dbf41c569c080",
+      "runtimeSha256": "ec9197ca5e75e8bd1e4ec00b09f591d8f37364f5c4b03e1fdd5dbf41c569c080",
+      "gltf": {
+        "version": "2.0",
+        "meshes": 4,
+        "textures": 0
+      },
+      "allowedTheaters": [
+        "forge-observation-lab-only"
+      ],
+      "loaderOwnership": "src/assets/assetLoader.ts (lazy workshop acquisition)"
+    },
+    {
+      "id": "forge_pod-shell",
+      "subject": "pod-shell",
+      "category": "forge-glb",
+      "canonStatus": "noncanonical-workshop",
+      "runtimeUri": "public/assets/forge/pod-shell.glb",
+      "webUri": "./assets/forge/pod-shell.glb",
+      "donor": {
+        "source": "Original DEX//FORGE build 50-23"
+      },
+      "licenseAndPermission": "Original synthetic studio fixture commissioned for this integration; contains no third-party visual material.",
+      "status": "BYTES_VERIFIED",
+      "fileBytes": 6760,
+      "sourceSha256": "1a328bcbd605063444a8982efcd4b951a59b3d36c7cdc28b3d61edf5542d2c4a",
+      "runtimeSha256": "1a328bcbd605063444a8982efcd4b951a59b3d36c7cdc28b3d61edf5542d2c4a",
+      "gltf": {
+        "version": "2.0",
+        "meshes": 11,
+        "textures": 0
+      },
+      "allowedTheaters": [
+        "forge-observation-lab-only"
+      ],
+      "loaderOwnership": "src/assets/assetLoader.ts (lazy workshop acquisition)"
+    },
+    {
+      "id": "forge_pod",
+      "subject": "pod",
+      "category": "forge-glb",
+      "canonStatus": "noncanonical-workshop",
+      "runtimeUri": "public/assets/forge/pod.glb",
+      "webUri": "./assets/forge/pod.glb",
+      "donor": {
+        "source": "Original DEX//FORGE build 50-23"
+      },
+      "licenseAndPermission": "Original synthetic studio fixture commissioned for this integration; contains no third-party visual material.",
+      "status": "BYTES_VERIFIED",
+      "fileBytes": 12148,
+      "sourceSha256": "33a2af55c6b7481aa10ed2c4aa003dd1d63d619bca1ed6ae7c4af645f75470ae",
+      "runtimeSha256": "33a2af55c6b7481aa10ed2c4aa003dd1d63d619bca1ed6ae7c4af645f75470ae",
+      "gltf": {
+        "version": "2.0",
+        "meshes": 15,
+        "textures": 0
+      },
+      "allowedTheaters": [
+        "forge-observation-lab-only"
+      ],
+      "loaderOwnership": "src/assets/assetLoader.ts (lazy workshop acquisition)"
+    },
+    {
+      "id": "forge_port-crates",
+      "subject": "port-crates",
+      "category": "forge-glb",
+      "canonStatus": "noncanonical-workshop",
+      "runtimeUri": "public/assets/forge/port-crates.glb",
+      "webUri": "./assets/forge/port-crates.glb",
+      "donor": {
+        "source": "Original DEX//FORGE build 50-24\u201326"
+      },
+      "licenseAndPermission": "Original synthetic studio fixture commissioned for this integration; contains no third-party visual material.",
+      "status": "BYTES_VERIFIED",
+      "fileBytes": 2792,
+      "sourceSha256": "9151d3a4c78dc44a753cc3cc99bacdc2c15af73d689bf8ca671a627313617d34",
+      "runtimeSha256": "9151d3a4c78dc44a753cc3cc99bacdc2c15af73d689bf8ca671a627313617d34",
+      "gltf": {
+        "version": "2.0",
+        "meshes": 4,
+        "textures": 0
+      },
+      "allowedTheaters": [
+        "forge-observation-lab-only"
+      ],
+      "loaderOwnership": "src/assets/assetLoader.ts (lazy workshop acquisition)"
+    },
+    {
+      "id": "forge_port-gantry",
+      "subject": "port-gantry",
+      "category": "forge-glb",
+      "canonStatus": "noncanonical-workshop",
+      "runtimeUri": "public/assets/forge/port-gantry.glb",
+      "webUri": "./assets/forge/port-gantry.glb",
+      "donor": {
+        "source": "Original DEX//FORGE build 50-24\u201326"
+      },
+      "licenseAndPermission": "Original synthetic studio fixture commissioned for this integration; contains no third-party visual material.",
+      "status": "BYTES_VERIFIED",
+      "fileBytes": 2492,
+      "sourceSha256": "6c756d3126aa933d5e50b96ecc575e90bdbdb1ea1b19dda9f5a3ba4ab89aa41a",
+      "runtimeSha256": "6c756d3126aa933d5e50b96ecc575e90bdbdb1ea1b19dda9f5a3ba4ab89aa41a",
+      "gltf": {
+        "version": "2.0",
+        "meshes": 3,
+        "textures": 0
+      },
+      "allowedTheaters": [
+        "forge-observation-lab-only"
+      ],
+      "loaderOwnership": "src/assets/assetLoader.ts (lazy workshop acquisition)"
+    },
+    {
+      "id": "forge_port",
+      "subject": "port",
+      "category": "forge-glb",
+      "canonStatus": "noncanonical-workshop",
+      "runtimeUri": "public/assets/forge/port.glb",
+      "webUri": "./assets/forge/port.glb",
+      "donor": {
+        "source": "Original DEX//FORGE build 50-24\u201326"
+      },
+      "licenseAndPermission": "Original synthetic studio fixture commissioned for this integration; contains no third-party visual material.",
+      "status": "BYTES_VERIFIED",
+      "fileBytes": 11832,
+      "sourceSha256": "5711358352ad31d0ead6fd8cb5fcc40cd6885aa3547ef4e53fcd868e92583385",
+      "runtimeSha256": "5711358352ad31d0ead6fd8cb5fcc40cd6885aa3547ef4e53fcd868e92583385",
+      "gltf": {
+        "version": "2.0",
+        "meshes": 19,
+        "textures": 0
+      },
+      "allowedTheaters": [
+        "forge-observation-lab-only"
+      ],
+      "loaderOwnership": "src/assets/assetLoader.ts (lazy workshop acquisition)"
+    },
+    {
+      "id": "forge_relay",
+      "subject": "relay",
+      "category": "forge-glb",
+      "canonStatus": "noncanonical-workshop",
+      "runtimeUri": "public/assets/forge/relay.glb",
+      "webUri": "./assets/forge/relay.glb",
+      "donor": {
+        "source": "Original DEX//FORGE build 50-22"
+      },
+      "licenseAndPermission": "Original synthetic studio fixture commissioned for this integration; contains no third-party visual material.",
+      "status": "BYTES_VERIFIED",
+      "fileBytes": 8080,
+      "sourceSha256": "33cb926db761966c8962d121c83710b4c46900363691f491433579788b808678",
+      "runtimeSha256": "33cb926db761966c8962d121c83710b4c46900363691f491433579788b808678",
+      "gltf": {
+        "version": "2.0",
+        "meshes": 8,
+        "textures": 0
+      },
+      "allowedTheaters": [
+        "forge-observation-lab-only"
+      ],
+      "loaderOwnership": "src/assets/assetLoader.ts (lazy workshop acquisition)"
+    },
+    {
+      "id": "forge_research-gate",
+      "subject": "research-gate",
+      "category": "forge-glb",
+      "canonStatus": "noncanonical-workshop",
+      "runtimeUri": "public/assets/forge/research-gate.glb",
+      "webUri": "./assets/forge/research-gate.glb",
+      "donor": {
+        "source": "Original DEX//FORGE build 10-04"
+      },
+      "licenseAndPermission": "Original synthetic studio fixture commissioned for this integration; contains no third-party visual material.",
+      "status": "BYTES_VERIFIED",
+      "fileBytes": 212764,
+      "sourceSha256": "fa56dcd880a586fa31aae7d748782759b209f362b878ef2d7fab09a353022cdf",
+      "runtimeSha256": "fa56dcd880a586fa31aae7d748782759b209f362b878ef2d7fab09a353022cdf",
+      "gltf": {
+        "version": "2.0",
+        "meshes": 42,
+        "textures": 0
+      },
+      "allowedTheaters": [
+        "forge-observation-lab-only"
+      ],
+      "loaderOwnership": "src/assets/assetLoader.ts (lazy workshop acquisition)"
+    },
+    {
+      "id": "forge_ship0",
+      "subject": "ship0",
+      "category": "forge-glb",
+      "canonStatus": "noncanonical-workshop",
+      "runtimeUri": "public/assets/forge/ship0.glb",
+      "webUri": "./assets/forge/ship0.glb",
+      "donor": {
+        "source": "Original DEX//FORGE build 50-21"
+      },
+      "licenseAndPermission": "Original synthetic studio fixture commissioned for this integration; contains no third-party visual material.",
+      "status": "BYTES_VERIFIED",
+      "fileBytes": 4276,
+      "sourceSha256": "f5721e096b506a011f11325ab2c722cd760a6d080775c0a2e40dc055f5f3986e",
+      "runtimeSha256": "f5721e096b506a011f11325ab2c722cd760a6d080775c0a2e40dc055f5f3986e",
+      "gltf": {
+        "version": "2.0",
+        "meshes": 5,
+        "textures": 0
+      },
+      "allowedTheaters": [
+        "forge-observation-lab-only"
+      ],
+      "loaderOwnership": "src/assets/assetLoader.ts (lazy workshop acquisition)"
+    },
+    {
+      "id": "forge_ship1",
+      "subject": "ship1",
+      "category": "forge-glb",
+      "canonStatus": "noncanonical-workshop",
+      "runtimeUri": "public/assets/forge/ship1.glb",
+      "webUri": "./assets/forge/ship1.glb",
+      "donor": {
+        "source": "Original DEX//FORGE build 50-21"
+      },
+      "licenseAndPermission": "Original synthetic studio fixture commissioned for this integration; contains no third-party visual material.",
+      "status": "BYTES_VERIFIED",
+      "fileBytes": 5416,
+      "sourceSha256": "02d2819469321c88aee97820c3f33101f20e16b1b91199771901a027926c390c",
+      "runtimeSha256": "02d2819469321c88aee97820c3f33101f20e16b1b91199771901a027926c390c",
+      "gltf": {
+        "version": "2.0",
+        "meshes": 7,
+        "textures": 0
+      },
+      "allowedTheaters": [
+        "forge-observation-lab-only"
+      ],
+      "loaderOwnership": "src/assets/assetLoader.ts (lazy workshop acquisition)"
+    },
+    {
+      "id": "forge_ship2",
+      "subject": "ship2",
+      "category": "forge-glb",
+      "canonStatus": "noncanonical-workshop",
+      "runtimeUri": "public/assets/forge/ship2.glb",
+      "webUri": "./assets/forge/ship2.glb",
+      "donor": {
+        "source": "Original DEX//FORGE build 50-21"
+      },
+      "licenseAndPermission": "Original synthetic studio fixture commissioned for this integration; contains no third-party visual material.",
+      "status": "BYTES_VERIFIED",
+      "fileBytes": 6104,
+      "sourceSha256": "e44c9fc03a0f5cd0eb618db13c91da2c3825dab4f4c340c6c8707731282999a3",
+      "runtimeSha256": "e44c9fc03a0f5cd0eb618db13c91da2c3825dab4f4c340c6c8707731282999a3",
+      "gltf": {
+        "version": "2.0",
+        "meshes": 9,
+        "textures": 0
+      },
+      "allowedTheaters": [
+        "forge-observation-lab-only"
+      ],
+      "loaderOwnership": "src/assets/assetLoader.ts (lazy workshop acquisition)"
+    },
+    {
+      "id": "forge_ship3",
+      "subject": "ship3",
+      "category": "forge-glb",
+      "canonStatus": "noncanonical-workshop",
+      "runtimeUri": "public/assets/forge/ship3.glb",
+      "webUri": "./assets/forge/ship3.glb",
+      "donor": {
+        "source": "Original DEX//FORGE build 50-21"
+      },
+      "licenseAndPermission": "Original synthetic studio fixture commissioned for this integration; contains no third-party visual material.",
+      "status": "BYTES_VERIFIED",
+      "fileBytes": 5604,
+      "sourceSha256": "5b89a5c6f370d9cc05974ae52fad21fb33ad5c81c77c4c32252726a9731b9282",
+      "runtimeSha256": "5b89a5c6f370d9cc05974ae52fad21fb33ad5c81c77c4c32252726a9731b9282",
+      "gltf": {
+        "version": "2.0",
+        "meshes": 7,
+        "textures": 0
+      },
+      "allowedTheaters": [
+        "forge-observation-lab-only"
+      ],
+      "loaderOwnership": "src/assets/assetLoader.ts (lazy workshop acquisition)"
+    },
+    {
+      "id": "forge_ship4",
+      "subject": "ship4",
+      "category": "forge-glb",
+      "canonStatus": "noncanonical-workshop",
+      "runtimeUri": "public/assets/forge/ship4.glb",
+      "webUri": "./assets/forge/ship4.glb",
+      "donor": {
+        "source": "Original DEX//FORGE build 50-21"
+      },
+      "licenseAndPermission": "Original synthetic studio fixture commissioned for this integration; contains no third-party visual material.",
+      "status": "BYTES_VERIFIED",
+      "fileBytes": 5032,
+      "sourceSha256": "66671b2784cb7ca15f269f6219fd102fb793ad7f8d3c08d51af44fbf17881ba6",
+      "runtimeSha256": "66671b2784cb7ca15f269f6219fd102fb793ad7f8d3c08d51af44fbf17881ba6",
+      "gltf": {
+        "version": "2.0",
+        "meshes": 7,
+        "textures": 0
+      },
+      "allowedTheaters": [
+        "forge-observation-lab-only"
+      ],
+      "loaderOwnership": "src/assets/assetLoader.ts (lazy workshop acquisition)"
+    }
+  ]
+}

@@ -9,7 +9,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "validate:assets": "node scripts/validate_assets.mjs",
+    "validate:assets": "node scripts/validate_assets.mjs && node scripts/validate_forge_assets.mjs",
     "cine:verify": "vite-node scripts/cine/filmSourceReplay.ts -- --verify",
     "cine:evidence": "vite-node scripts/cine/filmSourceReplay.ts",
     "e2e:m1": "node scripts/e2e/verifyM1.mjs",
